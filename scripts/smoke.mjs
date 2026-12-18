@@ -305,7 +305,8 @@ function pondFile(withFish) {
     const visits = { key: 'pond.visits', label: 'Выходы к пруду', value: { n: period.grain === 'week' ? 2 : 6, unit: 'count' }, basis: 'по записям прогулок' }
     const fish = { key: 'pond.fish', label: 'Улов', value: { n: 3, unit: 'count' }, basis: 'по записям улова' }
     const time = POND_TIME.map(([key, label, n]) => ({ key, label, value: { n, unit: 'minutes' }, basis: 'по записям прогулок' }))
-    const metrics = period.grain === 'month' && withFish ? [visits, fish, ...time] : [visits, ...time]
+    const money = POND_MONEY.map(([key, label, amount, currency]) => ({ key, label, value: { money: amount, currency }, basis: 'по чекам' }))
+    const metrics = period.grain === 'month' && withFish ? [visits, fish, ...time, ...money] : [visits, ...time, ...money]
     return { ...period, through: index % 2 === 1 ? DAY : null, metrics }
   })
   const file = summaryFile(buildSummary({ periods, attention: [] }, {}, DAY))
@@ -319,6 +320,18 @@ const POND_TIME = [
   ['pond.ungrouped', 'Без группы у пруда', 60],
   ['pond.group.evening', 'Вечером у пруда', 60],
   ['pond.group.night', 'Ночью у пруда', 0],
+]
+
+/**
+ * Выдуманные траты «Пруда» (Р-01, Р-38): ключ, подпись, сумма в копейках,
+ * валюта. Траты по видам одной валюты — серия, пропуск вдвое дороже наживки;
+ * лодка в рублях и вёсла в евро под одним началом — не серия.
+ */
+const POND_MONEY = [
+  ['pond.spend.bait', 'Наживка', 30_000, 'RUB'],
+  ['pond.spend.ticket', 'Пропуск к пруду', 60_000, 'RUB'],
+  ['pond.rent.boat', 'Лодка напрокат', 50_000, 'RUB'],
+  ['pond.rent.oars', 'Вёсла напрокат', 500, 'EUR'],
 ]
 
 /** Репозиторий «Пруда» — файлы меняются по ходу прогона. */
@@ -771,7 +784,8 @@ async function scenario(profile) {
 /**
  * Полосы у строк серии (Р-35): под строками групп «Пруда» — полоса в масштабе
  * наибольшей, на месте строки; итоги из двух частей ключа, счёты и ноль — без
- * полосы; числа и основания на месте, отдельных блоков нет.
+ * полосы; числа и основания на месте, отдельных блоков нет. Траты одной
+ * валюты по видам — тоже серия, разные валюты — нет (Р-38).
  */
 async function bars() {
   for (const choice of CHOICES) {
@@ -782,9 +796,14 @@ async function bars() {
         el.querySelector('.metric__row span').textContent + '=' + (el.querySelector('.bar__fill')?.style.width ?? '-'));
     `)
     const head = choice.id.endsWith('Month') ? 'Выходы к пруду=-|Улов=-' : 'Выходы к пруду=-'
-    const want = `${head}|Всего у пруда=-|Утром у пруда=100%|Без группы у пруда=-|Вечером у пруда=50%|Ночью у пруда=-`
+    const money = 'Наживка=50%|Пропуск к пруду=100%|Лодка напрокат=-|Вёсла напрокат=-'
+    const want = `${head}|Всего у пруда=-|Утром у пруда=100%|Без группы у пруда=-|Вечером у пруда=50%|Ночью у пруда=-|${money}`
     const got = (rows ?? []).join('|')
-    check(`отрезок «${choice.label}»: полосы только у строк групп, наибольшая — во всю длину; итоги, счёты и ноль — без полосы`, got === want, got)
+    check(
+      `отрезок «${choice.label}»: полосы только у строк групп и трат одной валюты, наибольшая — во всю длину; итоги, счёты, ноль и разные валюты — без полосы`,
+      got === want,
+      got,
+    )
   }
   const inside = await act(`return fold('Пруд').innerText;`)
   const folds = await act(`return fold('Пруд').querySelectorAll('.fold__btn').length;`)

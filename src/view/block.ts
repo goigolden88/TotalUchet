@@ -8,7 +8,7 @@
  * серии (Р-35) — длина в масштабе серии, не новое число: на экран не выводится.
  */
 
-import type { Metric, NameList, Summary, SummaryPeriod, Unit } from '../shared/core/summary.ts'
+import type { Metric, NameList, Summary, SummaryPeriod, Value } from '../shared/core/summary.ts'
 import { findPeriod, freshness } from './periods.ts'
 import { formatValue, type ValueText } from './values.ts'
 
@@ -62,8 +62,20 @@ function blockBody(summary: Summary, screen: SummaryPeriod): BlockBody {
 function barOf({ key, value }: Metric, scales: ReadonlyMap<string, number>): number | null {
   const series = seriesOf(key)
   const top = series === null ? undefined : scales.get(series)
-  if (top === undefined || !('n' in value) || value.n <= 0) return null
-  return value.n / top
+  const measure = measureOf(value)
+  if (top === undefined || measure === null || measure.amount <= 0) return null
+  return measure.amount / top
+}
+
+/**
+ * Величина строки для серии и её единица (Р-35, Р-38): число — в своей
+ * единице, деньги — в своей валюте; вердикт и «не известно» — не величина.
+ * Единицы чисел и коды валют не пересекаются: `money:` впереди.
+ */
+function measureOf(value: Value): { amount: number; unit: string } | null {
+  if ('n' in value) return { amount: value.n, unit: value.unit }
+  if ('money' in value) return { amount: value.money, unit: `money:${value.currency}` }
+  return null
 }
 
 /**
@@ -77,18 +89,21 @@ function seriesOf(key: string): string | null {
 
 /**
  * Серии строк и их масштаб — наибольшее значение (Р-35). Серия — две строки
- * с числом и больше под одним началом ключа, в одной единице; разные единицы
- * под одним началом — не серия. Строки с порядком хозяина не связаны: могут
- * стоять не подряд. Наибольшее не больше нуля — полос нет.
+ * с числом или деньгами и больше под одним началом ключа, в одной единице:
+ * деньги одной валюты — одна единица (Р-38). Разные единицы, разные валюты
+ * или деньги вместе с числом под одним началом — не серия. Строки с порядком
+ * хозяина не связаны: могут стоять не подряд. Наибольшее не больше нуля —
+ * полос нет.
  */
 function seriesScales(metrics: readonly Metric[]): Map<string, number> {
-  const groups = new Map<string, { unit: Unit; values: number[] } | null>()
+  const groups = new Map<string, { unit: string; values: number[] } | null>()
   for (const { key, value } of metrics) {
     const series = seriesOf(key)
-    if (series === null || !('n' in value)) continue
+    const measure = measureOf(value)
+    if (series === null || measure === null) continue
     const group = groups.get(series)
-    if (group === undefined) groups.set(series, { unit: value.unit, values: [value.n] })
-    else if (group !== null && group.unit === value.unit) group.values.push(value.n)
+    if (group === undefined) groups.set(series, { unit: measure.unit, values: [measure.amount] })
+    else if (group !== null && group.unit === measure.unit) group.values.push(measure.amount)
     else groups.set(series, null)
   }
   const scales = new Map<string, number>()

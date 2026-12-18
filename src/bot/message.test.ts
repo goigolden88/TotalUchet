@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { App } from '../app/model.ts'
 import { buildSummary, type Metric, type NameList, type Summary } from '../shared/core/summary.ts'
 import { shelfSummary, type Session } from '../shared/testing/shelf.ts'
+import { formatMoney } from '../view/values.ts'
 import {
   BAR_CHAR,
   BAR_WIDTH,
@@ -220,6 +221,36 @@ describe('полосы у строк серии (Р-35)', () => {
         'time.group.delta — не известно — записей нет\n<i>основание time.group.delta</i>\n' +
         'plan.planned — 5\n<i>основание plan.planned</i>\n' +
         'plan.done — 3\n<i>основание plan.done</i></blockquote>',
+    )
+  })
+
+  it('траты по видам одной валюты — полосы `▇` (Р-38); общая трата и чужая валюта — без полосы, новых чисел нет', () => {
+    const money = (key: string, amount: number, currency = 'RUB'): Metric => ({
+      key,
+      label: key,
+      value: { money: amount, currency },
+      basis: `основание ${key}`,
+    })
+    const html = text([
+      {
+        app: SHELF,
+        kind: 'read',
+        summary: withRows([
+          money('cart.spend', 500_000),
+          money('cart.spend.fuel', 100_000),
+          money('cart.spend.repair', 400_000),
+          money('cart.trip.toll', 30_000, 'RUB'),
+          money('cart.trip.ferry', 20_000, 'EUR'),
+        ]),
+      },
+    ])
+    const rub = (amount: number) => formatMoney(amount, 'RUB')
+    expect(html).toContain(
+      `<blockquote expandable>cart.spend — ${rub(500_000)}\n<i>основание cart.spend</i>\n` +
+        `cart.spend.fuel — ${rub(100_000)}\n${bar(3)}\n<i>основание cart.spend.fuel</i>\n` +
+        `cart.spend.repair — ${rub(400_000)}\n${bar(BAR_WIDTH)}\n<i>основание cart.spend.repair</i>\n` +
+        `cart.trip.toll — ${rub(30_000)}\n<i>основание cart.trip.toll</i>\n` +
+        `cart.trip.ferry — ${formatMoney(20_000, 'EUR')}\n<i>основание cart.trip.ferry</i></blockquote>`,
     )
   })
 
