@@ -3,6 +3,7 @@ import { buildSummary, type Metric, type NameList, type Summary } from '../share
 import { shelfSummary, type Session } from '../shared/testing/shelf.ts'
 import { appBlock, SERIES_KEY_PARTS } from './block.ts'
 import { CHOICES, screenPeriod } from './periods.ts'
+import { formatMoney } from './values.ts'
 
 /** Выдуманный срез «Полки» ядра (Р-01). 24.09.2026 — четверг. */
 const DAY = '2026-09-24'
@@ -108,6 +109,61 @@ describe('полосы у строк серии (Р-35)', () => {
 
   it('в серии все нули и «не известно» — полос нет', () => {
     expect(bars([minutes('time.group.alpha', 0), unknown('time.group.beta'), minutes('time.group.gamma', 0)])).toEqual([null, null, null])
+  })
+})
+
+describe('полосы у денежных строк серии (Р-38)', () => {
+  /** Выдуманное приложение «Тачка»: машина без пробега, траты по видам (Р-01). */
+  function withRows(metrics: Metric[]): Summary {
+    return { ...SUMMARY, periods: SUMMARY.periods.map((period) => ({ ...period, metrics })) }
+  }
+  const money = (key: string, amount: number, currency = 'RUB'): Metric => ({
+    key,
+    label: key,
+    value: { money: amount, currency },
+    basis: 'по чекам',
+  })
+  const count = (key: string, n: number): Metric => ({ key, label: key, value: { n, unit: 'count' }, basis: 'по чекам' })
+  const unknown = (key: string): Metric => ({ key, label: key, value: { unknown: 'no-data', text: 'чеков нет' }, basis: 'нет чеков' })
+  const rows = (metrics: Metric[]) => {
+    const body = appBlock(withRows(metrics), screenPeriod('lastWeek', DAY)).body
+    return body.kind === 'rows' ? body.rows : []
+  }
+  const bars = (metrics: Metric[]) => rows(metrics).map((row) => row.bar)
+
+  it('траты одной валюты по видам — серия: наибольшая во всю длину; общая трата из двух частей — без полосы', () => {
+    const result = rows([
+      money('cart.spend', 1_000_000),
+      money('cart.spend.fuel', 200_000),
+      money('cart.spend.repair', 800_000),
+      money('cart.spend.wash', 0),
+    ])
+    expect(result.map((row) => row.bar)).toEqual([null, 0.25, 1, null])
+    expect(result.map((row) => row.value.text)).toEqual([1_000_000, 200_000, 800_000, 0].map((amount) => formatMoney(amount, 'RUB')))
+  })
+
+  it('разные валюты под одним началом — не серия', () => {
+    expect(bars([money('cart.spend.fuel', 200_000, 'RUB'), money('cart.spend.repair', 50_000, 'EUR')])).toEqual([null, null])
+  })
+
+  it('деньги вместе с числом под одним началом — не серия', () => {
+    expect(bars([money('cart.spend.fuel', 200_000), count('cart.spend.count', 3)])).toEqual([null, null])
+  })
+
+  it('«не известно» — без полосы и не в масштабе', () => {
+    expect(bars([money('cart.spend.fuel', 100_000), unknown('cart.spend.repair'), money('cart.spend.fine', 400_000)])).toEqual([0.25, null, 1])
+  })
+
+  it('у каждой машины свой масштаб — траты разных машин не сравниваются', () => {
+    expect(
+      bars([money('cart.one.fuel', 100_000), money('cart.one.wash', 50_000), money('cart.two.fuel', 900_000), money('cart.two.wash', 300_000)]),
+    ).toEqual([1, 0.5, 1, 1 / 3])
+  })
+
+  it('числовые серии — как раньше, рядом с денежными', () => {
+    expect(bars([count('cart.fix.oil', 2), count('cart.fix.tyre', 4), money('cart.pay.fuel', 30_000), money('cart.pay.wash', 60_000)])).toEqual([
+      0.5, 1, 0.5, 1,
+    ])
   })
 })
 
