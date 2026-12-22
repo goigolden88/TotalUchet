@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "shots": "node scripts/shots.mjs",
     "bot": "node scripts/bot.mjs",
     "bot:setup": "node scripts/bot-setup.mjs",
     "icons": "node scripts/icons.mjs"

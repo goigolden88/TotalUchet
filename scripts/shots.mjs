@@ -1,0 +1,594 @@
+/**
+ * Снимки всех экранов собранного приложения и замер вёрстки.
+ *
+ * `npm run shots` — все экраны, `npm run shots -- <имя>` — только те, чьё имя
+ * начинается с этого слова. PNG — в `shots/` (в git не идёт), имя файла —
+ * экран, вид и ширина: `month-open-360.png`. Вид `start` — экран, как
+ * открылся, `open` — со всеми раскрытыми блоками.
+ *
+ * Каждый экран в обоих видах меряется на всех ширинах `MEASURED`: прокрутка
+ * страницы вбок, элемент за краем окна, надпись шире своего места. Новое
+ * нарушение, ошибка в консоли или не открывшийся экран — код выхода 1.
+ * Известные нарушения — в `KNOWN`.
+ *
+ * Данные выдуманные (Р-01): пустой временный профиль, подставной GitHub,
+ * в сеть браузер не ходит. Часы страницы и дата сборки закреплены — два
+ * запуска подряд дают те же экраны.
+ *
+ * Обвязка — короткой копией из `scripts/smoke.mjs`, со своим портом отладки.
+ */
+
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build, preview } from 'vite'
+import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
+import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
+import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
+import { shelfSummary } from '../src/shared/testing/shelf.ts'
+import { CHOICES } from '../src/view/periods.ts'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const OUT = join(ROOT, 'shots')
+
+/** Свой порт: у прогона — другой, и они не мешают друг другу. */
+const DEBUG_PORT = 9334
+
+/** Закреплённый день страницы — среда в середине месяца: неделя и месяц не совпадают. */
+const DAY = '2026-12-16'
+const NOW = `${DAY}T09:00:00.000Z`
+const TIMEZONE = 'Europe/Moscow'
+
+/** Ширины снимков: телефон — оба вида, компьютер — только как открылся. */
+const PHONE = 360
+const DESKTOP = 1280
+
+/** Ширины замера. До `MOBILE_UP_TO` включительно окно — телефон или планшет. */
+const MEASURED = [320, 360, 390, 768, 1280, 1920]
+const MOBILE_UP_TO = 768
+
+/** Высота окна для замера; для снимка окно растёт до высоты страницы. */
+const HEIGHT = 800
+
+/**
+ * Нарушения, которые уже есть и ждут разбора: экран, ширина, текст элемента —
+ * как в выводе. Новое сюда не дописывается, а чинится. Все — «Настройки»:
+ * состояние у заголовка «Синхронизация» и строки кнопок в его форме (форма —
+ * экран ядра); страница и нижняя панель уезжают вслед за ними.
+ */
+const KNOWN = [
+  { screen: 'settings', width: 320, element: 'страница' },
+  { screen: 'settings', width: 320, element: 'Сводка Семья' },
+  { screen: 'settings', width: 320, element: '· выключена' },
+  { screen: 'settings', width: 320, element: 'Токен доступа Сохранён Заменить Забыть Один для всех приложе' },
+  { screen: 'settings', width: 320, element: 'Забыть' },
+  { screen: 'settings', width: 320, element: 'Синхронизировать' },
+  { screen: 'settings', width: 360, element: 'страница' },
+  { screen: 'settings', width: 360, element: 'Сводка Семья' },
+  { screen: 'settings', width: 360, element: 'Синхронизировать' },
+]
+
+// ─── Выдуманные данные ─────────────────────────────────────────────────────
+
+const TOKEN = 'fake-family-token'
+const SHELF = 'someone/shelf-data'
+const POND = 'someone/pond-data'
+
+/** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой. */
+function shelfFiles() {
+  const session = (id, date, minutes) => ({ id, updatedAt: `${DAY}T08:00:00.000Z`, date, bookId: 'b', minutes })
+  const sessions = [
+    session('s1', DAY, 25),
+    session('s2', addDays(DAY, -7), 70),
+    session('s3', `${addMonths(monthOf(DAY), -1)}-03`, 130),
+  ]
+  const books = [{ id: 'b', updatedAt: `${DAY}T08:00:00.000Z`, title: 'Книга', addedOn: null }]
+  const lists = [
+    { key: 'shelf.reading', label: 'Читаю', names: ['Яблоко', 'Борода'], link: '/reading', basis: 'две книги со статусом «читаю»' },
+    { key: 'shelf.next', label: 'Что почитать', names: [], link: '/next', basis: 'в «прочитать» пусто' },
+  ]
+  return files('polka', { ...shelfSummary({ sessions, books }, DAY), lists }, { sessions, books })
+}
+
+/** «Пруд»: счёт, минуты по группам и траты одной валюты — строки с полосами (Р-35, Р-38). */
+function pondFiles() {
+  const time = [
+    ['pond.total', 'Всего у пруда', 180],
+    ['pond.group.morning', 'Утром у пруда', 120],
+    ['pond.group.evening', 'Вечером у пруда', 60],
+    ['pond.group.night', 'Ночью у пруда', 0],
+  ]
+  const money = [
+    ['pond.spend.bait', 'Наживка', 30_000],
+    ['pond.spend.ticket', 'Пропуск к пруду', 60_000],
+  ]
+  const periods = summaryPeriods(DAY).map((period) => {
+    const times = period.grain === 'week' ? 1 : 4
+    return {
+      ...period,
+      through: period.to >= DAY ? DAY : null,
+      metrics: [
+        { key: 'pond.visits', label: 'Выходы к пруду', value: { n: 2 * times, unit: 'count' }, basis: 'по записям прогулок' },
+        ...time.map(([key, label, n]) => ({ key, label, value: { n: n * times, unit: 'minutes' }, basis: 'по записям прогулок' })),
+        ...money.map(([key, label, amount]) => ({ key, label, value: { money: amount * times, currency: 'RUB' }, basis: 'по чекам' })),
+      ],
+    }
+  })
+  return files('pond', { periods, attention: [] }, {})
+}
+
+/** Файлы репозитория данных: срез и `meta.json`. */
+function files(app, body, data) {
+  const file = summaryFile(buildSummary(body, data, DAY))
+  return { files: { [file.path]: file.content, 'meta.json': `{"app":"${app}","schemaVersion":1}\n` } }
+}
+
+const github = fakeGitHub({ [SHELF]: shelfFiles(), [POND]: pondFiles() })
+
+// ─── Экраны ────────────────────────────────────────────────────────────────
+
+/** Страница прочитала оба среза: «посчитано» — у каждого приложения. */
+const BOTH_READ = `(document.querySelector('#root').innerText.match(/посчитано/g) ?? []).length >= 2`
+const SUMMARY_READY = `document.querySelector('.refresh button')?.disabled === false && ${BOTH_READ}`
+
+/** Выбрать отрезок на «Сводке» — подпись из кода экрана. */
+const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) => choice.id === id).label)}).click();`
+
+/**
+ * Экраны по порядку. `ready` — признак, что экран открылся; `then` — что
+ * нажать после; `opened` — признак, что нажатое сработало. Без `apps` —
+ * до того, как приложения добавлены.
+ */
+const SCREENS = [
+  { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
+  { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill')` },
+  { name: 'month', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `document.querySelector('.bar__fill')` },
+  { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
+  {
+    name: 'family-add',
+    hash: '/family',
+    apps: true,
+    ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}`,
+    then: `byText('button', 'Добавить приложение').click();`,
+    opened: `document.querySelector('input[name=dataRepo]')`,
+  },
+  { name: 'settings', hash: '/settings', apps: true, ready: `byText('h1', 'Настройки') && document.querySelector('.fold__btn')` },
+  { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
+]
+
+const wanted = process.argv[2] ?? ''
+const chosen = SCREENS.filter((screen) => screen.name.startsWith(wanted))
+if (chosen.length === 0) {
+  console.log(`Экрана «${wanted}» нет. Есть: ${SCREENS.map((screen) => screen.name).join(', ')}`)
+  process.exit(1)
+}
+
+// ─── Браузер ───────────────────────────────────────────────────────────────
+
+/** Где искать браузер. Годится любой на Chromium. Свой путь — CHROME_PATH. */
+const BROWSERS = [
+  process.env.CHROME_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+]
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+
+function findBrowser() {
+  const found = BROWSERS.find((path) => path && existsSync(path))
+  if (!found) throw new Error('Браузер на Chromium не найден. Укажите путь в переменной CHROME_PATH.')
+  return found
+}
+
+/** Адрес собранного приложения. Заполняется, когда поднимется сервер. */
+let APP = ''
+
+/**
+ * Сборка — в свою временную папку: дата сборки в ней закреплена, и в `dist/`
+ * такой сборке делать нечего.
+ */
+async function startServer(outDir) {
+  const define = { __BUILD_TIME__: JSON.stringify(NOW) }
+  await build({ root: ROOT, logLevel: 'warn', define, build: { outDir, emptyOutDir: true } })
+  const server = await preview({ root: ROOT, build: { outDir } })
+  APP = server.resolvedUrls?.local?.[0] ?? ''
+  if (!APP) {
+    await server.close()
+    throw new Error('Сервер просмотра не назвал адрес')
+  }
+  return server
+}
+
+/** Адрес вкладки в протоколе отладки. */
+async function pageSocket() {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const tabs = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json())
+      const page = tabs.find((tab) => tab.type === 'page')
+      if (page) return page.webSocketDebuggerUrl
+    } catch {
+      // Браузер ещё не открыл порт.
+    }
+    await sleep(250)
+  }
+  throw new Error('Браузер не отдал порт отладки')
+}
+
+/** Ошибки браузера и не открывшиеся экраны. Любая — код выхода 1. */
+const problems = []
+
+let socket
+let seq = 0
+const waiting = new Map()
+
+function connect(url) {
+  socket = new WebSocket(url)
+  socket.onmessage = (event) => {
+    const { id, method, params, result } = JSON.parse(event.data)
+    if (id !== undefined) {
+      waiting.get(id)?.(result)
+      waiting.delete(id)
+    } else if (method === 'Fetch.requestPaused') {
+      void answer(params)
+    } else if (method === 'Runtime.exceptionThrown') {
+      problems.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
+    } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
+      problems.push(params.args.map((arg) => arg.value ?? arg.description).join(' '))
+    } else if (method === 'Log.entryAdded' && params.entry.level === 'error') {
+      problems.push(`${params.entry.text} ${params.entry.url ?? ''}`.trim())
+    }
+  }
+  return new Promise((done, fail) => {
+    socket.onopen = done
+    socket.onerror = () => fail(new Error('Нет связи с браузером'))
+  })
+}
+
+/** Команда протокола. Ответ с ошибкой приходит без `result` — вернётся undefined. */
+function send(method, params = {}) {
+  const id = ++seq
+  return new Promise((done) => {
+    waiting.set(id, done)
+    socket.send(JSON.stringify({ id, method, params }))
+  })
+}
+
+const CORS = [
+  { name: 'Access-Control-Allow-Origin', value: '*' },
+  { name: 'Access-Control-Allow-Headers', value: 'Authorization, Accept, X-GitHub-Api-Version, Content-Type' },
+  { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
+]
+
+/** Своё — серверу просмотра, GitHub — подставному, остальное обрывается и считается ошибкой. */
+async function answer({ requestId, request }) {
+  if (request.url.startsWith(new URL(APP).origin)) {
+    await send('Fetch.continueRequest', { requestId })
+  } else if (!request.url.startsWith('https://api.github.com/')) {
+    problems.push(`Запрос в сеть: ${request.url}`)
+    await send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+  } else if (request.method === 'OPTIONS') {
+    await send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: CORS })
+  } else {
+    const response = await github.fetch(request.url, { headers: request.headers })
+    await send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: response.status,
+      responseHeaders: [...CORS, ...[...response.headers].map(([name, value]) => ({ name, value }))],
+      body: Buffer.from(await response.text()).toString('base64'),
+    })
+  }
+}
+
+/** Помощники внутри каждого шага: `set` пишет в поле как человек — React слушает событие. */
+const HELPERS = `
+  const set = (el, value) => {
+    Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const byText = (tag, label) =>
+    [...document.querySelectorAll(tag)].find((el) => el.textContent.trim() === label);
+`
+
+/** Выполняет выражение на странице. Исключение здесь — тоже ошибка. */
+async function run(expression) {
+  const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  if (!result || result.exceptionDetails) {
+    problems.push(result?.exceptionDetails.exception?.description ?? `протокол не ответил: ${expression.slice(0, 60)}`)
+    return null
+  }
+  return result.result.value
+}
+
+const act = (body) => run(`(() => {${HELPERS}\n${body}\n})()`)
+
+/** Ждёт, пока выражение на странице станет истинным. */
+async function waitFor(expression, ms = 10_000) {
+  for (let spent = 0; spent < ms; spent += 100) {
+    const seen = await act(`return Boolean(${expression});`)
+    if (seen !== false) return seen === true
+    await sleep(100)
+  }
+  return false
+}
+
+/** Перерисовка после нажатия или смены окна: шрифты и два кадра. */
+async function settle(ms = 0) {
+  await sleep(ms)
+  await run(`document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))`)
+}
+
+async function resize(width, height, scale = 1) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: width <= MOBILE_UP_TO })
+  await settle()
+}
+
+// ─── Замер ─────────────────────────────────────────────────────────────────
+
+/**
+ * Выполняется на странице. Нарушения вёрстки в окне этой ширины: что не так,
+ * текст элемента, на сколько px. Блок, который прокручивается вбок
+ * намеренно, и всё внутри него — не нарушение. У элемента за краем вложенные
+ * не повторяются.
+ */
+function measure(width) {
+  const found = []
+  const name = (el) =>
+    (el.innerText || el.getAttribute('aria-label') || el.className || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 60)
+  const scrolls = (el) => ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)
+  const inScroller = (el) => {
+    for (let up = el; up && up !== document.body; up = up.parentElement) if (scrolls(up)) return true
+    return false
+  }
+
+  const page = document.documentElement
+  const over = page.scrollWidth - page.clientWidth
+  if (over > 0) found.push({ what: 'страница прокручивается вбок', element: 'страница', over })
+
+  const outside = new Set()
+  const labels = new Set()
+  for (const el of document.body.querySelectorAll('*')) {
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || inScroller(el)) continue
+
+    const box = el.getBoundingClientRect()
+    const beyond = Math.max(-box.left, box.right - width)
+    if (box.width > 0 && beyond > 0.5) {
+      if (!outside.has(el.parentElement)) found.push({ what: 'за краем окна', element: name(el), over: Math.ceil(beyond) })
+      outside.add(el)
+    }
+
+    // Кнопки, чипы и подписи — всё, у чего есть свой текст. У строчного
+    // своей ширины нет: её держит ближайший блок.
+    if (![...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) continue
+    let place = el
+    while (getComputedStyle(place).display === 'inline') place = place.parentElement
+    if (labels.has(place)) continue
+    labels.add(place)
+    const wide = place.scrollWidth - place.clientWidth
+    if (place !== document.body && wide > 0) found.push({ what: 'надпись шире своего места', element: name(place), over: wide })
+  }
+  return found
+}
+
+/** Все нарушения запуска: экран, вид, ширина и то, что вернул замер. */
+const violations = []
+
+const isKnown = (each) =>
+  KNOWN.some((known) => known.screen === each.screen && known.width === each.width && known.element === each.element)
+
+async function measureAll(screen, view) {
+  for (const width of MEASURED) {
+    await resize(width, HEIGHT)
+    for (const each of (await run(`(${measure})(${width})`)) ?? []) violations.push({ screen, view, width, ...each })
+  }
+}
+
+// ─── Снимки ────────────────────────────────────────────────────────────────
+
+let taken = 0
+
+/** Снимок во всю высоту: окно растёт до страницы, и нижняя панель остаётся внизу. */
+async function shoot(screen, view, width) {
+  const scale = width === PHONE ? 2 : 1
+  await resize(width, HEIGHT, scale)
+  await resize(width, await run('document.documentElement.scrollHeight'), scale)
+  // Страница, вылезшая вбок, растягивает окно телефона и вниз: без этого
+  // нижняя панель обрезалась бы.
+  const height = await run('Math.max(document.documentElement.scrollHeight, innerHeight)')
+  const shot = await send('Page.captureScreenshot', {
+    format: 'png',
+    captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width, height, scale: 1 },
+  })
+  const file = `${screen}-${view}-${width}.png`
+  if (!shot?.data) {
+    problems.push(`снимок ${file} не получился`)
+    return
+  }
+  writeFileSync(join(OUT, file), Buffer.from(shot.data, 'base64'))
+  taken++
+}
+
+/** Раскрыть все блоки, и вложенные тоже. Раскрытое помечается, чтобы вернуть как было. */
+async function unfold() {
+  for (let depth = 0; depth < 5; depth++) {
+    const closed = await act(`
+      const closed = [...document.querySelectorAll('.fold__btn[aria-expanded=false]')];
+      for (const el of closed) { el.dataset.shots = ''; el.click(); }
+      return closed.length;
+    `)
+    if (!closed) return
+    await settle(300)
+  }
+}
+
+/** Свернуть раскрытое, вложенные — первыми: следующий экран открывается в своём виде. */
+async function foldBack() {
+  await act(`
+    for (const el of [...document.querySelectorAll('.fold__btn[data-shots]')].reverse()) {
+      delete el.dataset.shots;
+      el.click();
+    }
+  `)
+  await settle(300)
+}
+
+async function show(screen) {
+  await resize(PHONE, HEIGHT)
+  await act(`location.hash = ${JSON.stringify(screen.hash)};`)
+  await sleep(500)
+  let opened = await waitFor(screen.ready)
+  if (opened && screen.then) {
+    await act(screen.then)
+    await settle(300)
+    opened = await waitFor(screen.opened)
+  }
+  if (!opened) {
+    problems.push(`экран «${screen.name}» не открылся`)
+    return
+  }
+  await settle(300)
+
+  await shoot(screen.name, 'start', PHONE)
+  await shoot(screen.name, 'start', DESKTOP)
+  await measureAll(screen.name, 'start')
+
+  if (!(await run(`Boolean(document.querySelector('.fold__btn'))`))) return
+  await resize(PHONE, HEIGHT)
+  await unfold()
+  await shoot(screen.name, 'open', PHONE)
+  await measureAll(screen.name, 'open')
+  await foldBack()
+}
+
+/** Два приложения — формой «Семьи», выдуманный токен — в «Синхронизации». */
+async function addData() {
+  await act(`location.hash = '/family';`)
+  const add = `byText('button', 'Добавить приложение')`
+  for (const [name, repo, site] of [
+    ['Полка', SHELF, 'https://example.org/shelf/'],
+    ['Пруд', POND, 'https://example.org/pond/'],
+  ]) {
+    await waitFor(add)
+    await act(`${add}.click();`)
+    await waitFor(`document.querySelector('input[name=name]')`)
+    await act(`
+      set(document.querySelector('input[name=name]'), ${JSON.stringify(name)});
+      set(document.querySelector('input[name=dataRepo]'), ${JSON.stringify(repo)});
+      set(document.querySelector('input[name=site]'), ${JSON.stringify(site)});
+    `)
+    await sleep(100)
+    await act(`byText('button', 'Сохранить').click();`)
+    await waitFor(`!document.querySelector('input[name=name]')`)
+  }
+
+  const token = `document.querySelector('input[type=password]')`
+  await act(`location.hash = '/settings';`)
+  await waitFor(`byText('button', 'Синхронизация')`)
+  await act(`byText('button', 'Синхронизация').click();`)
+  await waitFor(`document.querySelector('.check input')`)
+  await act(`document.querySelector('.check input').click();`)
+  await waitFor(token)
+  await act(`set(${token}, ${JSON.stringify(TOKEN)});`)
+  await sleep(500)
+  await act(`byText('button', 'Синхронизация').click();`)
+  await sleep(300)
+
+  // Срезы прочитаны и легли в архив: экран один и тот же, снимают его одного или со всеми.
+  await act(`location.hash = '/';`)
+  if (!(await waitFor(SUMMARY_READY))) throw new Error('Выдуманные срезы не прочитались')
+}
+
+/** Часы страницы стоят: `new Date()` и `Date.now()` — всегда `NOW`. */
+const CLOCK = `{
+  const now = Date.parse(${JSON.stringify(NOW)});
+  globalThis.Date = new Proxy(Date, {
+    construct: (target, args, self) => Reflect.construct(target, args.length === 0 ? [now] : args, self),
+    apply: (target) => new target(now).toString(),
+    get: (target, key) => (key === 'now' ? () => now : Reflect.get(target, key)),
+  });
+}`
+
+async function takeAll() {
+  await send('Runtime.enable')
+  await send('Log.enable')
+  await send('Page.enable')
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] })
+  await send('Emulation.setTimezoneOverride', { timezoneId: TIMEZONE })
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK })
+  await resize(PHONE, HEIGHT)
+  await send('Page.navigate', { url: APP })
+  await sleep(500)
+  if (!(await waitFor(`document.querySelector('nav.tabs')`))) throw new Error('Приложение не открылось')
+
+  for (const screen of chosen.filter((each) => !each.apps)) await show(screen)
+  const rest = chosen.filter((each) => each.apps)
+  if (rest.length === 0) return
+  await addData()
+  for (const screen of rest) await show(screen)
+}
+
+// ─── Запуск ────────────────────────────────────────────────────────────────
+
+let server
+let browser
+const temp = mkdtempSync(join(tmpdir(), 'shots-'))
+
+try {
+  server = await startServer(join(temp, 'dist'))
+  // Снимки прошлого полного запуска не смешиваются с новыми.
+  if (wanted === '') rmSync(OUT, { recursive: true, force: true })
+  mkdirSync(OUT, { recursive: true })
+  browser = spawn(
+    findBrowser(),
+    [
+      '--headless=new',
+      `--remote-debugging-port=${DEBUG_PORT}`,
+      `--user-data-dir=${join(temp, 'profile')}`,
+      '--no-first-run',
+      '--disable-gpu',
+      '--hide-scrollbars',
+      // Мимо подставного GitHub в сеть не уйдёт и работник: чужих имён браузер не знает.
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  )
+  await connect(await pageSocket())
+  await takeAll()
+} catch (failure) {
+  problems.push(failure instanceof Error ? failure.message : String(failure))
+} finally {
+  socket?.close()
+  browser?.kill()
+  await server?.close()
+}
+
+// Браузер отпускает профиль не мгновенно. Не удалилось — уберётся с временными.
+await sleep(500)
+try {
+  rmSync(temp, { recursive: true, force: true })
+} catch {
+  // Останется во временных файлах.
+}
+
+const line = (each) => `  ${each.screen} · ${each.view} · ${each.width} px · ${each.what}: «${each.element}» на ${each.over} px`
+const known = violations.filter(isKnown)
+const fresh = violations.filter((each) => !isKnown(each))
+
+if (known.length > 0) console.log(['\nИзвестные нарушения (KNOWN):', ...known.map(line)].join('\n'))
+if (fresh.length > 0) console.log(['\nНовые нарушения вёрстки:', ...fresh.map(line)].join('\n'))
+if (problems.length > 0) console.log(['\nОшибки:', ...problems.map((problem) => `  ${problem}`)].join('\n'))
+
+const bad = fresh.length > 0 || problems.length > 0
+console.log(
+  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length}, снимков ${taken} в shots/, ` +
+    `нарушений новых ${fresh.length}, известных ${known.length}, ошибок ${problems.length}`,
+)
+process.exit(bad ? 1 : 0)
