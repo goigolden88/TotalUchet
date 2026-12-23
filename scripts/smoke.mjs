@@ -40,7 +40,8 @@ import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { CHOICES, findPeriod, screenPeriod } from '../src/view/periods.ts'
-import { formatValue } from '../src/view/values.ts'
+import { ASLEEP_TITLE, EMPTY_TITLE } from '../src/view/division.ts'
+import { formatValue, shortDate } from '../src/view/values.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -344,6 +345,34 @@ const POND_MONEY = [
   ['pond.rent.oars', 'Вёсла напрокат', 500, 'EUR'],
 ]
 
+/**
+ * Для деления приложений (Р-45), выдуманные: «Роща» не открыта `GROVE_DAYS`
+ * дней — ни одного из четырёх отрезков в её срезе нет; у «Ручья» на неделях
+ * записи есть, рядом два нуля и одно «не известно», а на месяцах — один ноль.
+ */
+const GROVE = 'someone/grove-data'
+const BROOK = 'someone/brook-data'
+const GROVE_DAYS = 100
+const GROVE_DAY = addDays(DAY, -GROVE_DAYS)
+
+function dividedFiles(app, day, metricsOf) {
+  const periods = summaryPeriods(day).map((period) => ({ ...period, through: period.to >= day ? day : null, metrics: metricsOf(period) }))
+  const file = summaryFile(buildSummary({ periods, attention: [] }, {}, day))
+  return { files: { [file.path]: file.content, 'meta.json': `{"app":"${app}","schemaVersion":1}\n` } }
+}
+
+const row = (key, label, value) => ({ key, label, value, basis: 'по выдуманным записям' })
+const count = (n) => ({ n, unit: 'count' })
+const BROOK_ROWS = {
+  week: [
+    row('brook.frogs', 'Лягушки', count(0)),
+    row('brook.boats', 'Кораблики', count(4)),
+    row('brook.fish', 'Мальки', count(0)),
+    row('brook.depth', 'Глубина', { unknown: 'no-data', text: 'не мерили' }),
+  ],
+  month: [row('brook.boats', 'Кораблики', count(0))],
+}
+
 /** Репозиторий «Пруда» — файлы меняются по ходу прогона. */
 const pond = { files: pondFile(true) }
 
@@ -375,6 +404,8 @@ const github = fakeGitHub({
   [BED]: { files: { 'meta.json': '{"app":"bed","schemaVersion":1}\n' } },
   [POND]: pond,
   [WALLET]: { files: WALLET_FILES },
+  [GROVE]: dividedFiles('grove', GROVE_DAY, () => [row('grove.walks', 'Прогулки по роще', count(3))]),
+  [BROOK]: dividedFiles('brook', DAY, (period) => BROOK_ROWS[period.grain]),
 })
 
 /** Нет связи с GitHub — запросы обрываются, как без сети. */
@@ -888,6 +919,7 @@ async function scenario(profile) {
   await waitFor(`!document.querySelector('.refresh button').disabled`)
 
   await bars()
+  await divided()
   await bundles()
   await botList()
   await familyCopy()
@@ -1060,6 +1092,87 @@ async function bars() {
     has(inside, '3 ч') && has(inside, '2 ч') && has(inside, '1 ч') && has(inside, 'по записям прогулок') && folds === 1,
     `блоков: ${folds}`,
   )
+}
+
+/**
+ * Живое сверху (Р-45): первый блок после переключателя — живое приложение,
+ * не прочитанные — ниже, спящее — именем в «Давно не открывали»; внутри —
+ * прежние слова. Рядом с идущей неделей — прошлая, нули и «не известно»
+ * свёрнуты, смена отрезка делит заново. Свои приложения за собой убирает.
+ */
+async function divided() {
+  await go('/family')
+  await addApp('Роща', GROVE, 'https://example.org/grove/')
+  await addApp('Ручей', BROOK, 'https://example.org/brook/')
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled && document.body.innerText.includes('Кораблики')`)
+
+  const titles = () =>
+    act(`
+      const all = [...document.querySelectorAll('#root .switch, #root section.block:not(.fold--sub)')];
+      return all.slice(all.findIndex((el) => el.classList.contains('switch')) + 1).map((el) => el.querySelector('.fold__btn').textContent).join('|');
+    `)
+  const week = await titles()
+  check(
+    '«Сводка»: после переключателя — живые, за ними не прочитанные, внизу «Давно не открывали»',
+    week === `Полка|Пруд|Ручей|Грядка|Опечатка в имени|${ASLEEP_TITLE}`,
+    String(week),
+  )
+
+  const group = () => act(`return fold(${JSON.stringify(ASLEEP_TITLE)})?.innerText ?? '';`)
+  const closed = await group()
+  check(`«${ASLEEP_TITLE}»: имя и день у заголовка, свёрнуто`, has(closed, `Роща — с ${shortDate(GROVE_DAY)}`) && !has(closed, 'не известно'), closed.replace(/\s+/g, ' '))
+  await act(`byText('button', ${JSON.stringify(ASLEEP_TITLE)}).click();`)
+  await sleep(300)
+  const opened = await group()
+  check(
+    `«${ASLEEP_TITLE}»: раскрыто — прежний блок целиком`,
+    has(opened, `посчитано ${shortDate(GROVE_DAY)}`) && has(opened, `не известно: срез посчитан ${shortDate(GROVE_DAY)}, этой недели в нём нет`),
+    opened.replace(/\s+/g, ' ').slice(0, 160),
+  )
+  await act(`byText('button', ${JSON.stringify(ASLEEP_TITLE)}).click();`)
+  await sleep(200)
+
+  const shelfWeek = await act(`return fold('Полка').innerText;`)
+  check('идущая неделя: рядом — прошлая из того же среза', has(shelfWeek, `за всю прошлую — ${expectedReading('lastWeek')}`), line(shelfWeek, 'за всю'))
+
+  const brook = () => act(`return fold('Ручей').innerText;`)
+  const folded = await brook()
+  check(
+    'нули и «не известно» — свёрнутой подгруппой со счётом, живая строка видна',
+    has(folded, 'Кораблики') && has(folded, 'Ещё нулевых: 2 · не известно: 1') && !has(folded, 'Лягушки') && !has(folded, 'не мерили'),
+    line(folded, 'Ещё'),
+  )
+  await act(`startsWith('button', 'Ещё нулевых').click();`)
+  await sleep(300)
+  const flat = (await brook()).replace(/\s+/g, ' ')
+  check(
+    'подгруппа раскрыта — строки в порядке хозяина, после живых',
+    ['Кораблики', 'Лягушки', 'Мальки', 'Глубина', 'не мерили'].every((name, index, all) => index === 0 || (flat.indexOf(name) > flat.indexOf(all[index - 1]))),
+    flat.slice(0, 200),
+  )
+
+  await act(`byText('button', 'Прошлая неделя').click();`)
+  await sleep(200)
+  check('закончившаяся неделя — прошлой рядом нет', !has(await screen(), 'за всю прошлую'))
+
+  await act(`byText('button', 'Этот месяц').click();`)
+  await sleep(200)
+  const month = await titles()
+  const emptyGroup = await act(`return fold(${JSON.stringify(EMPTY_TITLE)})?.innerText ?? '';`)
+  check(
+    `смена отрезка делит заново: на месяце «Ручей» — в «${EMPTY_TITLE}»`,
+    month === `Полка|Пруд|Грядка|Опечатка в имени|${EMPTY_TITLE}|${ASLEEP_TITLE}` && has(emptyGroup, 'Ручей'),
+    String(month),
+  )
+
+  await go('/family')
+  for (const name of ['Роща', 'Ручей']) {
+    await act(`window.confirm = () => true; [...fold(${JSON.stringify(name)}).querySelectorAll('button')].find((el) => el.textContent === 'Убрать').click();`)
+    await sleep(500)
+  }
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
 }
 
 /** Отметить строку в форме связки — по подписи. */

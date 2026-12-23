@@ -29,6 +29,8 @@ import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
+import { STALE_TITLE } from '../src/view/attention.ts'
+import { ASLEEP_TITLE, EMPTY_TITLE, NOTHING_LIVE } from '../src/view/division.ts'
 import { CHOICES } from '../src/view/periods.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -79,6 +81,7 @@ const POND = 'someone/pond-data'
 const MEADOW = 'someone/meadow-data'
 const GROVE = 'someone/grove-data'
 const RAVINE = 'someone/ravine-data'
+const BROOK = 'someone/brook-data'
 
 /** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой. */
 function shelfFiles() {
@@ -112,6 +115,7 @@ function pondFiles() {
     ['pond.group.пруд 2.0', 'Пруд 2.0', 240],
     ['pond.group.evening', 'Вечером у пруда', 60],
     ['pond.group.night', 'Ночью у пруда', 0],
+    ['pond.group.dawn', 'На рассвете у пруда', 0],
   ]
   const money = [
     ['pond.spend.bait', 'Наживка', 30_000],
@@ -124,6 +128,7 @@ function pondFiles() {
       through: period.to >= DAY ? DAY : null,
       metrics: [
         { key: 'pond.visits', label: 'Выходы к пруду', value: { n: 2 * times, unit: 'count' }, basis: 'по записям прогулок' },
+        { key: 'pond.fish', label: 'Улов', value: { unknown: 'no-data', text: 'улов не записывали' }, basis: 'по записям улова' },
         ...time.map(([key, label, n]) => ({ key, label, value: { n: n * times, unit: 'minutes' }, basis: 'по записям прогулок' })),
         ...money.map(([key, label, amount]) => ({ key, label, value: { money: amount * times, currency: 'RUB' }, basis: 'по чекам' })),
       ],
@@ -162,6 +167,18 @@ const GROVE_CALLS = [
   { key: 'grove.feeders', label: 'Кормушки в дальней части рощи без корма', count: 2, link: '/feeders', basis: 'по записям о кормушках' },
 ]
 
+/** «Ручей»: срез начала месяца, в нём одни нули — «Без записей за этот отрезок» на идущем месяце (Р-45). */
+function brookFiles() {
+  const day = addDays(DAY, -11)
+  const zero = (key, label) => ({ key, label, value: { n: 0, unit: 'count' }, basis: 'по записям прогулок' })
+  const periods = summaryPeriods(day).map((period) => ({
+    ...period,
+    through: period.to >= day ? day : null,
+    metrics: [zero('brook.walks', 'Прогулки вдоль ручья'), zero('brook.boats', 'Кораблики')],
+  }))
+  return files('brook', { periods, attention: [] }, {}, day)
+}
+
 /** Файлы репозитория данных: срез и `meta.json`. */
 function files(app, body, data, day = DAY) {
   const file = summaryFile(buildSummary(body, data, day))
@@ -174,6 +191,7 @@ const github = fakeGitHub({
   [MEADOW]: meadowFiles(),
   [GROVE]: longAgoFiles('grove', 57, GROVE_CALLS),
   [RAVINE]: longAgoFiles('ravine', 59, []),
+  [BROOK]: brookFiles(),
 })
 
 // ─── Экраны ────────────────────────────────────────────────────────────────
@@ -181,6 +199,9 @@ const github = fakeGitHub({
 /** Страница прочитала оба среза: «посчитано» — у каждого приложения. */
 const BOTH_READ = `(document.querySelector('#root').innerText.match(/посчитано/g) ?? []).length >= 2`
 const SUMMARY_READY = `document.querySelector('.refresh button')?.disabled === false && ${BOTH_READ}`
+
+/** Живых приложений нет — их «посчитано» в свёрнутой группе: признак — она сама (Р-45). */
+const ASLEEP_READY = `document.querySelector('.refresh button')?.disabled === false && byText('button', ${JSON.stringify(ASLEEP_TITLE)})`
 
 /** Выбрать отрезок на «Сводке» — подпись из кода экрана. */
 const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) => choice.id === id).label)}).click();`
@@ -193,8 +214,8 @@ const says = (words) => `document.querySelector('#root').innerText.includes(${JS
  * нажать после; `opened` — признак, что нажатое сработало. Без `apps` —
  * до того, как приложения добавлены. `stale` — ещё и с «Лугом», давно
  * не открытым: такие экраны — последними, остальные его не видят. `longAgo` —
- * ещё и с «Рощей» и «Оврагом», не открытыми два месяца (Р-42); `onlyLongAgo` —
- * только с ними.
+ * ещё и с «Рощей» и «Оврагом», не открытыми два месяца (Р-42), и «Ручьём»
+ * с одними нулями (Р-45); `onlyLongAgo` — только с ними.
  */
 const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -232,9 +253,11 @@ const SCREENS = [
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
   { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('посчитано только по') },
   { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('данные только по') },
-  { name: 'calls-stale', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: says('пунктов в том срезе нет') },
-  // Последним: свежие приложения убраны из «Семьи», остались только давние.
-  { name: 'calls-unknown', hash: '/', apps: true, onlyLongAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: says('Не известно: приложения давно не открывали') },
+  { name: 'calls-stale', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `byText('button', ${JSON.stringify(STALE_TITLE)})` },
+  { name: 'divided', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `byText('button', ${JSON.stringify(EMPTY_TITLE)})` },
+  // Последними: свежие приложения убраны из «Семьи», остались только давние — живых нет.
+  { name: 'calls-unknown', hash: '/', apps: true, onlyLongAgo: true, ready: ASLEEP_READY, then: choose('thisWeek'), opened: says('Не известно: приложения давно не открывали') },
+  { name: 'no-live', hash: '/', apps: true, onlyLongAgo: true, ready: ASLEEP_READY, then: choose('thisMonth'), opened: says(NOTHING_LIVE) },
 ]
 
 const wanted = process.argv[2] ?? ''
@@ -636,6 +659,7 @@ async function takeAll() {
   if (longAgo.length + onlyLongAgo.length === 0) return
   await addApp('Роща', GROVE, 'https://example.org/grove/')
   await addApp('Овраг', RAVINE, 'https://example.org/ravine/')
+  await addApp('Ручей', BROOK, 'https://example.org/brook/')
   for (const screen of longAgo) await show(screen)
   if (onlyLongAgo.length === 0) return
   for (const name of ['Полка', 'Пруд', 'Луг']) await dropApp(name)

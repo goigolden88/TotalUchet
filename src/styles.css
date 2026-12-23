@@ -214,6 +214,14 @@
   text-align: right;
 }
 
+/* Та же строка за прошлый отрезок — под значением, мелко (Р-45). */
+.metric__past {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 /* Полоса строки серии: длина в масштабе серии, один цвет у всех (Р-35, Я-15). */
 .bar {
   height: 6px;

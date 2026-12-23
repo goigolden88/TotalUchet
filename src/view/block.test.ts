@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildSummary, type Metric, type NameList, type Summary } from '../shared/core/summary.ts'
 import { shelfSummary, type Session } from '../shared/testing/shelf.ts'
-import { appBlock, SERIES_KEY_PARTS } from './block.ts'
-import { CHOICES, screenPeriod } from './periods.ts'
+import { appBlock, REST_FROM, SERIES_KEY_PARTS, splitRows } from './block.ts'
+import { CHOICES, screenPeriod, type Choice } from './periods.ts'
 import { formatMoney } from './values.ts'
 
 /** Выдуманный срез «Полки» ядра (Р-01). 24.09.2026 — четверг. */
@@ -21,7 +21,17 @@ describe('блок приложения — одна сборка на «Сво�
     expect(block.body).toEqual({
       kind: 'rows',
       going: 'идёт, по 24.09',
-      rows: [{ key: 'reading', label: expect.any(String), value: { text: '25 мин', muted: false }, basis: expect.any(String), bar: null }],
+      rows: [
+        {
+          key: 'reading',
+          label: expect.any(String),
+          value: { text: '25 мин', muted: false },
+          past: 'за всю прошлую — 40 мин',
+          state: 'live',
+          basis: expect.any(String),
+          bar: null,
+        },
+      ],
     })
   })
 
@@ -195,6 +205,94 @@ describe('полосы у денежных строк серии (Р-38)', () =>
 
   it('ноль штрафов и неизвестный пробег итог в серию не пускают: единица нуля — тоже единица (Р-43)', () => {
     expect(bars(car('one', 100_000, 50_000, { unknown: 'no-data', text: 'записей нет' }, 0))).toEqual([null, 1, 0.5, null, null, null])
+  })
+})
+
+/** Число, деньги, вердикт и «не известно» — выдуманные строки для Р-45 (Р-01). */
+const n = (key: string, amount: number): Metric => ({ key, label: key, value: { n: amount, unit: 'count' }, basis: 'по записям' })
+const rub = (key: string, money: number): Metric => ({ key, label: key, value: { money, currency: 'RUB' }, basis: 'по чекам' })
+const verdict = (key: string, word: 'met' | 'failed' | 'open'): Metric => ({ key, label: key, value: { verdict: word }, basis: 'по норме' })
+const none = (key: string): Metric => ({ key, label: key, value: { unknown: 'no-data', text: 'записей нет' }, basis: 'нет записей' })
+
+describe('рядом с идущим отрезком — прошлый (Р-45)', () => {
+  type Metrics = Summary['periods'][number]['metrics']
+  /** Срез, у которого идущие отрезки — `now`, а прошлые — `before`. */
+  function slice(now: Metrics, before: Metrics): Summary {
+    return { ...SUMMARY, periods: SUMMARY.periods.map((period) => ({ ...period, metrics: period.to >= DAY ? now : before })) }
+  }
+  const rows = (summary: Summary, choice: Choice = 'thisWeek') => {
+    const { body } = appBlock(summary, screenPeriod(choice, DAY))
+    return body.kind === 'rows' ? body.rows : []
+  }
+  const pasts = (summary: Summary, choice?: Choice) => rows(summary, choice).map((row) => row.past)
+
+  it('та же строка по ключу, словами своего отрезка; порядок в прошлом другой — не мешает', () => {
+    const summary = slice([n('a', 2), rub('b', 100_00)], [rub('b', 300_00), n('a', 5)])
+    expect(pasts(summary)).toEqual(['за всю прошлую — 5', `за всю прошлую — ${formatMoney(300_00, 'RUB')}`])
+    expect(pasts(summary, 'thisMonth')).toEqual(['за весь прошлый — 5', `за весь прошлый — ${formatMoney(300_00, 'RUB')}`])
+  })
+
+  it('строки в прошлом нет, она «не известно» или вердикт — ничего не пишется', () => {
+    expect(pasts(slice([n('a', 2), n('b', 2), n('c', 2)], [none('b'), verdict('c', 'met')]))).toEqual(['', '', ''])
+  })
+
+  it('прошлый «не известно» целиком или его нет в срезе — ничего', () => {
+    expect(pasts(slice([n('a', 2)], { unknown: 'no-data', text: 'записей нет' }))).toEqual([''])
+    const summary = slice([n('a', 2)], [n('a', 5)])
+    expect(pasts({ ...summary, periods: summary.periods.filter((period) => period.to >= DAY) })).toEqual([''])
+  })
+
+  it('прошлый сам посчитан не до конца — ничего', () => {
+    const summary = slice([n('a', 0)], [n('a', 5)])
+    const short = summary.periods.map((period) => (period.to >= DAY ? period : { ...period, through: period.from }))
+    expect(pasts({ ...summary, periods: short })).toEqual([''])
+    expect(rows({ ...summary, periods: short })[0]?.state).toBe('zero')
+  })
+
+  it('закончившийся отрезок — прошлого рядом нет', () => {
+    const summary = slice([n('a', 2)], [n('a', 5)])
+    expect(pasts(summary, 'lastWeek')).toEqual([''])
+    expect(pasts(summary, 'lastMonth')).toEqual([''])
+  })
+
+  it('сейчас ноль, а в прошлом было — строка не нулевая; было тоже ноль — нулевая', () => {
+    const summary = slice([n('a', 0), n('b', 0)], [n('a', 3), n('b', 0)])
+    expect(rows(summary).map((row) => [row.value.text, row.past, row.state])).toEqual([
+      ['0', 'за всю прошлую — 3', 'live'],
+      ['0', 'за всю прошлую — 0', 'zero'],
+    ])
+  })
+})
+
+describe('нулевые и неизвестные строки — свёрнуты (Р-45)', () => {
+  const split = (metrics: Metric[]) => {
+    const summary: Summary = { ...SUMMARY, periods: SUMMARY.periods.map((period) => ({ ...period, metrics })) }
+    const { body } = appBlock(summary, screenPeriod('lastWeek', DAY))
+    const { shown, rest } = splitRows(body.kind === 'rows' ? body.rows : [])
+    return { shown: shown.map((row) => row.key), title: rest?.title ?? null, rest: rest?.rows.map((row) => row.key) ?? [] }
+  }
+
+  it('одна — остаётся на месте', () => {
+    expect(REST_FROM).toBe(2)
+    expect(split([n('a', 1), n('b', 0), n('c', 2)])).toEqual({ shown: ['a', 'b', 'c'], title: null, rest: [] })
+    expect(split([none('a'), n('b', 1)])).toEqual({ shown: ['a', 'b'], title: null, rest: [] })
+  })
+
+  it('две и больше — в конце, со счётом; порядок хозяина внутри обеих частей прежний', () => {
+    expect(split([n('a', 0), none('b'), n('c', 1), rub('d', 0), n('e', 2), none('f'), n('g', 0)])).toEqual({
+      shown: ['c', 'e'],
+      title: 'Ещё нулевых: 3 · не известно: 2',
+      rest: ['a', 'b', 'd', 'f', 'g'],
+    })
+  })
+
+  it('только нулевые или только неизвестные — второго счёта нет', () => {
+    expect(split([n('a', 0), n('b', 0), n('c', 1)]).title).toBe('Ещё нулевых: 2')
+    expect(split([none('a'), none('b'), n('c', 1)]).title).toBe('Ещё не известно: 2')
+  })
+
+  it('вердикты не прячутся никогда, и «не ясно» тоже', () => {
+    expect(split([verdict('a', 'open'), n('b', 0), verdict('c', 'failed'), none('d'), verdict('e', 'met')]).shown).toEqual(['a', 'c', 'e'])
   })
 })
 

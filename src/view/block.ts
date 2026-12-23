@@ -6,17 +6,41 @@
  * каждая со значением словами и основанием; списки названий (Я-43, Р-31).
  * Ничего не считает (Я-15): раскладывает то, что отдал хозяин. Полоса строки
  * серии (Р-35) — длина в масштабе серии, не новое число: на экран не выводится.
+ * У идущего отрезка рядом со значением — та же строка прошлого, как её отдал
+ * хозяин (Р-45): два его числа, без разницы и процентов.
  */
 
-import type { Metric, NameList, Summary, Value } from '../shared/core/summary.ts'
-import { findPeriod, freshness, type ScreenPeriod } from './periods.ts'
+import type { Grain, Metric, NameList, Summary, Value } from '../shared/core/summary.ts'
+import { findPeriod, freshness, previousPeriod, type ScreenPeriod } from './periods.ts'
 import { formatValue, type ValueText } from './values.ts'
+
+/**
+ * Что в строке (Р-45). `live` — есть что показать: число или деньги не ноль,
+ * «выполнено», «не выполнено» или ноль, рядом с которым прошлое не ноль.
+ * `open` — «не ясно»: не прячется, но живым приложение не делает.
+ */
+export type RowState = 'live' | 'open' | 'zero' | 'unknown'
 
 /**
  * Строка хозяина: подпись, значение словами, основание и полоса — длина,
  * 1 — наибольшая в серии (Р-35); вне серии, ноль и «не известно» — `null`.
+ * `past` — «за всю прошлую — 3» у идущего отрезка; сказать нечего — пусто.
  */
-export type BlockRow = { key: string; label: string; value: ValueText; basis: string; bar: number | null }
+export type BlockRow = {
+  key: string
+  label: string
+  value: ValueText
+  past: string
+  state: RowState
+  basis: string
+  bar: number | null
+}
+
+/** Слова у прошлого отрезка: «всю» — потому что идущий ещё не закончился (Р-45). */
+const PAST_WORDS: Record<Grain, string> = { week: 'за всю прошлую', month: 'за весь прошлый' }
+
+/** Сколько нулевых и неизвестных строк уже сворачивается; меньше — остаются на месте (Р-45). */
+export const REST_FROM = 2
 
 /** Сколько частей ключа хотя бы у строки серии (Р-35): `time.group.<ключ>` — да, `time.total` — нет. */
 export const SERIES_KEY_PARTS = 3
@@ -45,17 +69,73 @@ function blockBody(summary: Summary, screen: ScreenPeriod): BlockBody {
   const { metrics } = view.period
   if ('unknown' in metrics) return { kind: 'unknown', going: view.going, text: formatValue(metrics).text }
   const scales = seriesScales(metrics)
+  const past = pastValues(summary, screen)
   return {
     kind: 'rows',
     going: view.going,
-    rows: metrics.map((metric) => ({
-      key: metric.key,
-      label: metric.label,
-      value: formatValue(metric.value),
-      basis: metric.basis,
-      bar: barOf(metric, scales),
-    })),
+    rows: metrics.map((metric) => {
+      const before = past.get(metric.key)
+      return {
+        key: metric.key,
+        label: metric.label,
+        value: formatValue(metric.value),
+        past: before ? `${PAST_WORDS[screen.grain]} — ${formatValue(before).text}` : '',
+        state: rowState(metric.value, before),
+        basis: metric.basis,
+        bar: barOf(metric, scales),
+      }
+    }),
   }
+}
+
+/**
+ * Числа и деньги прошлого отрезка из того же среза по ключу строки — только
+ * у идущего (Р-45). Прошлого в срезе нет, он «не известно» или сам посчитан
+ * не до конца — пусто; вердикт и «не известно» строки сюда не попадают.
+ */
+function pastValues(summary: Summary, screen: ScreenPeriod): Map<string, Value> {
+  const values = new Map<string, Value>()
+  const previous = previousPeriod(screen)
+  if (!previous) return values
+  const view = findPeriod(summary, previous)
+  if (!view.found || view.going !== '' || 'unknown' in view.period.metrics) return values
+  for (const { key, value } of view.period.metrics) if (measureOf(value)) values.set(key, value)
+  return values
+}
+
+function rowState(value: Value, before: Value | undefined): RowState {
+  if ('unknown' in value) return 'unknown'
+  if ('verdict' in value) return value.verdict === 'open' ? 'open' : 'live'
+  const isThere = (each: Value | undefined) => each !== undefined && (measureOf(each)?.amount ?? 0) !== 0
+  return isThere(value) || isThere(before) ? 'live' : 'zero'
+}
+
+/** Есть ли в блоке что показать — по этому делятся приложения (`division.ts`). */
+export function hasLiveRow({ body }: Block): boolean {
+  return body.kind === 'rows' && body.rows.some((row) => row.state === 'live')
+}
+
+/** Строки живого блока: что видно сразу и что свёрнуто со счётом в заголовке. */
+export type SplitRows = { shown: BlockRow[]; rest: { title: string; rows: BlockRow[] } | null }
+
+/**
+ * Нулевые и неизвестные строки живого блока — отдельно, в конце (Р-45); одна
+ * остаётся на месте. Порядок хозяина внутри обеих частей прежний, полосы
+ * посчитаны до деления. Вердикт не прячется никогда.
+ */
+export function splitRows(rows: readonly BlockRow[]): SplitRows {
+  const isRest = (row: BlockRow) => row.state === 'zero' || row.state === 'unknown'
+  const rest = rows.filter(isRest)
+  if (rest.length < REST_FROM) return { shown: [...rows], rest: null }
+  return { shown: rows.filter((row) => !isRest(row)), rest: { title: restTitle(rest), rows: rest } }
+}
+
+/** «Ещё нулевых: 3 · не известно: 2»; каких нет — о тех ни слова. */
+function restTitle(rest: readonly BlockRow[]): string {
+  const zeros = rest.filter((row) => row.state === 'zero').length
+  const unknown = rest.length - zeros
+  const parts = [zeros > 0 ? `нулевых: ${zeros}` : '', unknown > 0 ? `не известно: ${unknown}` : '']
+  return `Ещё ${parts.filter(Boolean).join(' · ')}`
 }
 
 /** Полоса строки: значение, делённое на наибольшее в серии; ноль и «не известно» — без полосы. */

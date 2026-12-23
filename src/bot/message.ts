@@ -1,9 +1,10 @@
 /**
  * Сообщение Телеграм-бота — то же, что «Сводка» (Я-33, Р-26).
  *
- * Шапка, «Зовут», блок каждого приложения, ссылка на «Сводку» — теми же
- * функциями `view/`, что экран: ничего не считается (Я-15), своих слов
- * о данных нет. Блоки — сворачиваемой цитатой Телеграма
+ * Шапка, «Зовут», блок каждого живого приложения, пустые и спящие — одной
+ * строкой на группу (Р-45), ссылка на «Сводку» — теми же функциями `view/`,
+ * что экран: ничего не считается (Я-15), своих слов о данных нет. Живых нет —
+ * сообщение без звука. Блоки — сворачиваемой цитатой Телеграма
  * (`blockquote expandable`), аналогом `Fold`: снаружи то, что у свёрнутого
  * на экране, внутри — строки с основаниями. Списки названий — снаружи
  * цитаты (Р-31). У строки серии — полоса символами под строкой (Р-35, Р-38).
@@ -18,7 +19,8 @@ import type { App } from '../app/model.ts'
 import { daysBetween, formatPeriod, type DateStr } from '../shared/core/dates.ts'
 import type { NameList, Summary } from '../shared/core/summary.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem } from '../view/attention.ts'
-import { appBlock, type BlockRow } from '../view/block.ts'
+import { splitRows, type BlockRow } from '../view/block.ts'
+import { ASLEEP_TITLE, divide, EMPTY_TITLE, isNothingLive, placedBrief, type Division, type Placed } from '../view/division.ts'
 import { CHOICES, screenPeriod, type Choice } from '../view/periods.ts'
 import { shortDate } from '../view/values.ts'
 
@@ -109,14 +111,8 @@ function callLines(head: string, items: readonly CallItem[]): string[] {
  * «Зовут» — как на экране: снаружи кто зовёт по свежим срезам и одной строкой
  * давние (Р-42), внутри пункты — сначала свежих, затем давних с днём расчёта.
  */
-function callsSection(reads: readonly AppRead[], today: DateStr): string | null {
-  const latest = new Map<string, Summary>()
-  for (const read of reads) if (read.kind === 'read') latest.set(read.app.id, read.summary)
-  const calling = calls(
-    reads.map((read) => read.app),
-    latest,
-    today,
-  )
+function callsSection(apps: readonly App[], latest: ReadonlyMap<string, Summary>, today: DateStr): string | null {
+  const calling = calls(apps, latest, today)
   if (!calling.anySeen) return null
 
   const { groups, stale } = calling
@@ -125,18 +121,20 @@ function callsSection(reads: readonly AppRead[], today: DateStr): string | null 
 
   const inside = groups.flatMap((group) => callLines(`<b>${escapeHtml(group.app.name)}</b>`, group.items))
   for (const { app, items, computedOn } of stale) {
-    if (items.length > 0) inside.push(...callLines(`<b>${escapeHtml(app.name)}</b> · посчитано ${computedOn}`, items))
+    inside.push(...callLines(`<b>${escapeHtml(app.name)}</b> · посчитано ${computedOn}`, items))
   }
   if (inside.length > 0) outside.push(quote(inside))
   return outside.join('\n')
 }
 
 /**
- * Строка в цитате: подпись и значение, полоса строки серии, основание.
- * Полоса — в тех же строках, что её подпись: при делении по лимиту не отрывается (Р-35).
+ * Строка в цитате: подпись, значение и рядом прошлый отрезок (Р-45), полоса
+ * строки серии, основание. Полоса — в тех же строках, что её подпись: при
+ * делении по лимиту не отрывается (Р-35).
  */
 function rowLines(row: BlockRow): string[] {
-  const lines = [`${escapeHtml(row.label)} — ${escapeHtml(row.value.text)}`]
+  const past = row.past ? ` · ${escapeHtml(row.past)}` : ''
+  const lines = [`${escapeHtml(row.label)} — ${escapeHtml(row.value.text)}${past}`]
   if (row.bar !== null) lines.push(barText(row.bar))
   lines.push(`<i>${escapeHtml(row.basis)}</i>`)
   return lines
@@ -154,35 +152,34 @@ function listLines(list: NameList): string[] {
 }
 
 /**
- * Блок приложения — одна или несколько частей: строки, не влезшие в лимит,
- * уходят следующей частью с тем же заголовком.
+ * Блок живого приложения — одна или несколько частей: строки, не влезшие
+ * в лимит, уходят следующей частью с тем же заголовком. Нулевые и неизвестные
+ * строки — их счётом, последней строкой цитаты (Р-45).
  *
  * Списки названий — снаружи цитаты, сразу под шапкой (Р-31): их видно без
  * раскрытия. В продолжении не повторяются.
  */
-function appSections(read: AppRead, input: MessageInput): string[] {
-  const name = `<b>${escapeHtml(read.app.name)}</b>`
-  if (read.kind === 'failed') return [`${name}\n${escapeHtml(read.text)}`]
-
-  const block = appBlock(read.summary, screenPeriod(input.choice, input.today))
-  const head = [name, escapeHtml(block.freshness)]
-  const lists = block.lists.flatMap(listLines)
+function appSections({ app, block }: Placed): string[] {
   const { body } = block
-  if (body.kind === 'missing') return [[...head, ...lists, escapeHtml(body.text)].join('\n')]
+  // У живого приложения строки есть всегда; остальные — в `groupsSection`.
+  if (body.kind !== 'rows') return []
+  const head = [`<b>${escapeHtml(app.name)}</b>`, escapeHtml(block.freshness)]
   if (body.going) head.push(escapeHtml(body.going))
-  if (body.kind === 'unknown') return [[...head, ...lists, escapeHtml(body.text)].join('\n')]
-  if (body.rows.length === 0) return [[...head, ...lists].join('\n')]
+
+  const { shown, rest } = splitRows(body.rows)
+  const units = shown.map(rowLines)
+  if (rest) units.push([escapeHtml(rest.title)])
 
   const sections: string[] = []
-  let top = [...head, ...lists]
+  let top = [...head, ...block.lists.flatMap(listLines)]
   let lines: string[] = []
   const render = (rows: string[]) => `${top.join('\n')}\n${quote(rows)}`
-  for (const row of body.rows) {
-    const next = [...lines, ...rowLines(row)]
+  for (const unit of units) {
+    const next = [...lines, ...unit]
     if (lines.length > 0 && render(next).length > MESSAGE_LIMIT) {
       sections.push(render(lines))
       top = head
-      lines = rowLines(row)
+      lines = unit
     } else {
       lines = next
     }
@@ -191,8 +188,16 @@ function appSections(read: AppRead, input: MessageInput): string[] {
   return sections
 }
 
-/** Части сообщения по лимиту: блоки не рвутся; первая — со звуком, остальные — без (Р-26). */
-function pack(sections: readonly string[]): MessagePart[] {
+/** Пустые и спящие — по строке на группу, словами заголовков «Сводки» (Р-45). */
+function groupsSection({ empty, asleep }: Division): string | null {
+  const line = (title: string, placed: readonly Placed[]) =>
+    placed.length > 0 ? [`<b>${title}</b>: ${escapeHtml(placedBrief(placed))}`] : []
+  const lines = [...line(EMPTY_TITLE, empty), ...line(ASLEEP_TITLE, asleep)]
+  return lines.length > 0 ? lines.join('\n') : null
+}
+
+/** Части сообщения по лимиту: блоки не рвутся; первая — со звуком, если не `silent`, остальные — без (Р-26). */
+function pack(sections: readonly string[], silent: boolean): MessagePart[] {
   const parts: string[] = []
   let current = ''
   for (const section of sections) {
@@ -205,23 +210,36 @@ function pack(sections: readonly string[]): MessagePart[] {
     }
   }
   if (current !== '') parts.push(current)
-  return parts.map((html, index) => ({ html, silent: index > 0 }))
+  return parts.map((html, index) => ({ html, silent: silent || index > 0 }))
 }
 
-/** Сообщение бота на отрезок. */
+/**
+ * Сообщение бота на отрезок. Живых нет — без звука, но не молчание: его
+ * не отличить от поломки (Р-45). Ни одного среза не прочитано — со звуком:
+ * это не тихая неделя, а поломка.
+ */
 export function botMessage(input: MessageInput): MessagePart[] {
   const reads = ordered(input.reads.map((read) => ({ ...read.app, read }))).map((item) => item.read)
   const allBadToken = reads.length > 0 && reads.every((read) => read.kind === 'failed' && read.badToken)
+  const apps = reads.map((read) => read.app)
+  const latest = new Map<string, Summary>()
+  for (const read of reads) if (read.kind === 'read') latest.set(read.app.id, read.summary)
+  const division = divide(apps, latest, screenPeriod(input.choice, input.today))
 
   const sections = [header(input, allBadToken)]
   if (reads.length === 0) sections.push('В списке для бота нет приложений.')
   if (!allBadToken) {
-    const called = callsSection(reads, input.today)
+    const called = callsSection(apps, latest, input.today)
     if (called) sections.push(called)
-    for (const read of reads) sections.push(...appSections(read, input))
+    for (const placed of division.live) sections.push(...appSections(placed))
+    for (const read of reads) {
+      if (read.kind === 'failed') sections.push(`<b>${escapeHtml(read.app.name)}</b>\n${escapeHtml(read.text)}`)
+    }
+    const groups = groupsSection(division)
+    if (groups) sections.push(groups)
   }
   sections.push(link(input.summaryUrl, `Открыть «${input.title}»`))
-  return pack(sections)
+  return pack(sections, isNothingLive(division))
 }
 
 /** Сообщение, когда список приложений не читается (Р-29). */

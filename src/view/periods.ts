@@ -35,6 +35,12 @@ export function screenPeriod(choice: Choice, today: DateStr): ScreenPeriod {
   return { ...period, today }
 }
 
+/** Прошлый отрезок того же зерна — рядом с идущим (Р-45); отрезок закончился — `null`. */
+export function previousPeriod(screen: ScreenPeriod): ScreenPeriod | null {
+  if (screen.today < screen.from || screen.today > screen.to) return null
+  return screenPeriod(screen.grain === 'week' ? 'lastWeek' : 'lastMonth', screen.today)
+}
+
 /** Что показать по отрезку одного среза. `going` — `goingText`. */
 export type PeriodView =
   | { found: true; period: PeriodSummary; going: string }

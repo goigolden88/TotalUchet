@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { App } from '../app/model.ts'
 import { askHref, spanLabel } from '../ask/span.ts'
 import { CHANGES } from '../changes.ts'
-import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
+import { brief, isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { formatDateLong, formatPeriod } from '../shared/core/dates.ts'
 import type { NameList, Summary as Slice } from '../shared/core/summary.ts'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
@@ -15,8 +15,9 @@ import { useArchiveLabels, useBundles } from '../ui/useBundles.ts'
 import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useTitle } from '../ui/useTitle.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem } from '../view/attention.ts'
-import { appBlock } from '../view/block.ts'
-import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice, type ScreenPeriod } from '../view/periods.ts'
+import { splitRows, type Block, type BlockRow } from '../view/block.ts'
+import { ASLEEP_TITLE, divide, EMPTY_TITLE, isNothingLive, NOTHING_LIVE, placedName, type Placed } from '../view/division.ts'
+import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice } from '../view/periods.ts'
 import { BundleBlock } from './Bundles.tsx'
 import { Head } from './Head.tsx'
 import { NoToken } from './NoToken.tsx'
@@ -24,7 +25,8 @@ import { FAMILY_TAB } from './tabs.ts'
 
 /**
  * «Сводка» — главный экран (Р-04, Р-06). Сверху «Зовут», ниже — отрезок
- * переключателем, связки (Р-19) и блок каждого приложения. Показывает, а не досчитывает
+ * переключателем, связки (Р-19) и приложения: живые — блоками, пустые
+ * и спящие — одним свёрнутым блоком на группу (Р-45). Показывает, а не досчитывает
  * (Я-15): строки — в порядке хозяина, значение — одно за раз. У строки серии —
  * полоса под ней, на её месте (Р-35).
  *
@@ -54,6 +56,9 @@ export function Summary() {
     return map
   }, [states])
   const calling = apps ? calls(apps, latest, day) : null
+  const division = divide(apps ?? [], latest, screen)
+  // Чей-то первый срез ещё читается — «ничего нет» сказать рано.
+  const nothingLive = isNothingLive(division) && (reading === 0 || division.unseen.length === 0)
 
   return (
     <>
@@ -117,7 +122,7 @@ export function Summary() {
                     <h4 className="unit__name">
                       {group.app.name} · посчитано {group.computedOn}
                     </h4>
-                    {group.items.length > 0 ? <CallItems items={group.items} /> : <p className="muted">пунктов в том срезе нет</p>}
+                    <CallItems items={group.items} />
                   </div>
                 ))}
               </Fold>
@@ -147,9 +152,15 @@ export function Summary() {
             <BundleBlock key={bundle.id} bundle={bundle} screen={screen} apps={apps} states={states} archive={archive} />
           ))}
 
-          {apps.map((app) => (
-            <AppBlock key={app.id} app={app} state={states.get(app.id)} screen={screen} />
+          {nothingLive && <p className="muted period">{NOTHING_LIVE}</p>}
+          {division.live.map(({ app, block }) => (
+            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} />
           ))}
+          {division.unseen.map((app) => (
+            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={null} />
+          ))}
+          <QuietGroup id="summary:empty" title={EMPTY_TITLE} placed={division.empty} states={states} />
+          <QuietGroup id="summary:asleep" title={ASLEEP_TITLE} placed={division.asleep} states={states} />
         </>
       )}
     </>
@@ -179,14 +190,64 @@ function CallItems({ items }: { items: readonly CallItem[] }) {
   )
 }
 
-/** Блок приложения: свежесть,состояние чтения, отрезок, строки и списки хозяина. */
-function AppBlock({ app, state, screen }: { app: App; state: AppState | undefined; screen: ScreenPeriod }) {
-  const summary = state?.seen?.summary
-  const line = state ? stateLine(state) : ''
-  const block = summary ? appBlock(summary, screen) : null
-  const body = block?.body
+/**
+ * Пустые или спящие приложения (Р-45) — одним свёрнутым блоком: у заголовка
+ * имена, внутри — прежние блоки целиком. Чей срез не прочитался, видно
+ * и у свёрнутого: причина — в блоке приложения.
+ */
+function QuietGroup({
+  id,
+  title,
+  placed,
+  states,
+}: {
+  id: string
+  title: string
+  placed: readonly Placed[]
+  states: ReadonlyMap<string, AppState>
+}) {
+  if (placed.length === 0) return null
+  const names = placed.map((each, index) => {
+    const said = brief(states.get(each.app.id))
+    return (
+      <Fragment key={each.app.id}>
+        {index > 0 && ', '}
+        {placedName(each)}
+        {said?.error && <span className="error"> ({said.text})</span>}
+      </Fragment>
+    )
+  })
   return (
-    <Fold id={`summary:app:${app.id}`} title={app.name} summary={foldSummary(state)}>
+    <Fold id={id} title={title} summary={names} folded>
+      {placed.map(({ app, block }) => (
+        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grouped />
+      ))}
+    </Fold>
+  )
+}
+
+/**
+ * Блок приложения: свежесть, состояние чтения, отрезок, строки и списки хозяина.
+ * Среза ещё не видели — `block` пуст. `grouped` — внутри группы пустых или
+ * спящих: подгруппой, и строки там все на своих местах.
+ */
+function AppBlock({
+  app,
+  state,
+  block,
+  grouped = false,
+}: {
+  app: App
+  state: AppState | undefined
+  block: Block | null
+  grouped?: boolean
+}) {
+  const line = state ? stateLine(state) : ''
+  const body = block?.body
+  const { shown, rest } =
+    body?.kind !== 'rows' ? { shown: [], rest: null } : grouped ? { shown: body.rows, rest: null } : splitRows(body.rows)
+  return (
+    <Fold id={`summary:app:${app.id}`} title={app.name} summary={foldSummary(state)} sub={grouped}>
       {block && <p className="muted">{block.freshness}</p>}
       {line && <p className={state && isCalm(state) ? 'muted' : 'error'}>{line}</p>}
       {!state && <p className="muted">…</p>}
@@ -198,27 +259,40 @@ function AppBlock({ app, state, screen }: { app: App; state: AppState | undefine
           {body.kind === 'unknown' ? (
             <p className="muted">{body.text}</p>
           ) : (
-            <ul className="plain metrics">
-              {body.rows.map((row) => (
-                <li key={row.key} className="metric">
-                  <div className="metric__row">
-                    <span>{row.label}</span>
-                    <span className={row.value.muted ? 'metric__value muted' : 'metric__value'}>{row.value.text}</span>
-                  </div>
-                  {row.bar !== null && (
-                    <div className="bar" aria-hidden="true">
-                      <div className="bar__fill" style={{ width: `${row.bar * 100}%` }} />
-                    </div>
-                  )}
-                  <div className="basis">{row.basis}</div>
-                </li>
-              ))}
-            </ul>
+            <Rows rows={shown} />
+          )}
+          {rest && (
+            <Fold id={`summary:app:${app.id}:rest`} title={rest.title} folded sub>
+              <Rows rows={rest.rows} />
+            </Fold>
           )}
         </>
       )}
       {block && block.lists.length > 0 && <NameLists lists={block.lists} />}
     </Fold>
+  )
+}
+
+/** Строки хозяина: подпись и значение, под значением — прошлый отрезок (Р-45), полоса, основание. */
+function Rows({ rows }: { rows: readonly BlockRow[] }) {
+  return (
+    <ul className="plain metrics">
+      {rows.map((row) => (
+        <li key={row.key} className="metric">
+          <div className="metric__row">
+            <span>{row.label}</span>
+            <span className={row.value.muted ? 'metric__value muted' : 'metric__value'}>{row.value.text}</span>
+          </div>
+          {row.past && <div className="metric__past">{row.past}</div>}
+          {row.bar !== null && (
+            <div className="bar" aria-hidden="true">
+              <div className="bar__fill" style={{ width: `${row.bar * 100}%` }} />
+            </div>
+          )}
+          <div className="basis">{row.basis}</div>
+        </li>
+      ))}
+    </ul>
   )
 }
 
