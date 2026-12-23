@@ -210,6 +210,24 @@ const SCREENS = [
     opened: `document.querySelector('input[name=dataRepo]')`,
   },
   { name: 'settings', hash: '/settings', apps: true, ready: `byText('h1', 'Настройки') && document.querySelector('.fold__btn')` },
+  // Один раздел «Телеграм-бот» с выбранной субботой (Р-44); соседние скрыты — их меряет `settings`.
+  {
+    name: 'settings-bot',
+    hash: '/settings',
+    apps: true,
+    ready: `byText('button', 'Телеграм-бот')`,
+    then: `
+      const bot = byText('button', 'Телеграм-бот');
+      for (const block of document.querySelectorAll('section.block')) if (!block.contains(bot)) block.style.display = 'none';
+      if (bot.getAttribute('aria-expanded') === 'false') bot.click();
+      setTimeout(() => {
+        const day = document.querySelector('select[name=lastDay]');
+        day.value = 'saturday';
+        day.dispatchEvent(new Event('change', { bubbles: true }));
+      }, 200);
+    `,
+    opened: says('Скачай список заново'),
+  },
   { name: 'ask', hash: askHref('year'), apps: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('снято: внутри деньги')}` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
   { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('посчитано только по') },
@@ -423,8 +441,8 @@ function measure(width) {
       outside.add(el)
     }
 
-    // «Спросить ИИ»: кнопки и чипы — под палец, не ниже 44 px.
-    if (box.height < 44 && el.matches('.ask .btn, .ask .chip')) {
+    // «Спросить ИИ» — кнопки и чипы, выпадающие списки — под палец, не ниже 44 px.
+    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select')) {
       found.push({ what: 'ниже 44 px', element: name(el), over: Math.ceil(44 - box.height) })
     }
 

@@ -479,25 +479,27 @@ function BotSection() {
         приложений с основаниями. Живёт он в твоём приватном репозитории на GitHub и этого устройства не видит —
         список приложений ему нужен файлом.
       </p>
-      <label className="field">
-        <span>По какой день собирать неделю</span>
-        <select
-          name="lastDay"
-          value={lastDay ?? DEFAULT_LAST_DAY}
-          disabled={lastDay === null}
-          onChange={(event) => {
-            const next = event.target.value
-            if (isLastDay(next)) void pick(next)
-          }}
-        >
-          {LAST_DAYS.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {lastDay && <p className="muted">{lastDayHint(lastDay, day)}</p>}
+      <div className="bot__day">
+        <label className="field">
+          <span>По какой день собирать неделю</span>
+          <select
+            name="lastDay"
+            value={lastDay ?? DEFAULT_LAST_DAY}
+            disabled={lastDay === null}
+            onChange={(event) => {
+              const next = event.target.value
+              if (isLastDay(next)) void pick(next)
+            }}
+          >
+            {LAST_DAYS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {lastDay && <p className="muted">{lastDayHint(lastDay, day)}</p>}
+      </div>
       {changed && apps && apps.length > 0 && (
         <p>Скачай список заново и положи в репозиторий бота — до этого бот работает по-старому.</p>
       )}
