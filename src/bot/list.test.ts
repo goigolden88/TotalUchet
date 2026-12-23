@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { App } from '../app/model.ts'
 import { DEFAULT_TITLE } from '../ui/title.ts'
 import { botList, listText, parseBotList } from './list.ts'
+import { LAST_DAYS } from './schedule.ts'
 
 /** Выдуманные приложения (Р-01). */
 const SHELF: App = { id: 'A1', updatedAt: '2026-09-20T08:00:00.000Z', name: 'Полка', dataRepo: 'someone/shelf-data', site: 'https://example.org/shelf/', order: 2 }
@@ -25,9 +26,18 @@ describe('список для бота (Р-28)', () => {
     expect(parseBotList(listText(list))).toEqual({ ok: true, list })
   })
 
+  it('по какой день собирать неделю — туда и обратно; не задан — воскресенье (Р-44)', () => {
+    for (const { id } of LAST_DAYS) {
+      const list = botList([SHELF], '', 'https://example.org/meta/', id)
+      expect(list.lastDay).toBe(id)
+      expect(parseBotList(listText(list))).toEqual({ ok: true, list })
+    }
+    expect(botList([SHELF], '', 'https://example.org/meta/').lastDay).toBe('sunday')
+  })
+
   it('в файле — ни токена, ни архива, ни связок', () => {
     const text = listText(botList([SHELF], '', 'https://example.org/meta/'))
-    expect(Object.keys(JSON.parse(text))).toEqual(['kind', 'version', 'title', 'summaryUrl', 'apps'])
+    expect(Object.keys(JSON.parse(text))).toEqual(['kind', 'version', 'title', 'summaryUrl', 'lastDay', 'apps'])
   })
 })
 
@@ -38,6 +48,17 @@ describe('разбор списка — что не так, словами', () 
     expect(parseBotList('{')).toEqual({ ok: false, problem: 'файл — не JSON' })
     expect(parseBotList('{"apps":[]}')).toMatchObject({ ok: false, problem: expect.stringContaining('это не список для бота') })
     expect(parseBotList(JSON.stringify({ ...good, version: 2 }))).toMatchObject({ ok: false, problem: expect.stringContaining('форма списка 2') })
+  })
+
+  it('скачан раньше, без дня — читается, воскресенье; чужой день — отказ словами (Р-44)', () => {
+    const { lastDay: _, ...old } = good
+    expect(parseBotList(JSON.stringify(old))).toEqual({ ok: true, list: { ...good, lastDay: 'sunday' } })
+    for (const lastDay of ['monday', '', null, 6]) {
+      expect(parseBotList(JSON.stringify({ ...good, lastDay }))).toMatchObject({
+        ok: false,
+        problem: expect.stringContaining('по какой день собирать неделю'),
+      })
+    }
   })
 
   it('приложение с кривым репозиторием — проверкой «Семьи», с номером', () => {

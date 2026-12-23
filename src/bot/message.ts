@@ -40,8 +40,8 @@ export const BAR_CHAR = '▇'
 /** Секрет с токеном чтения бота в приватном репозитории (Р-25). */
 export const READ_TOKEN_SECRET = 'READ_TOKEN'
 
-/** Отрезки, которые бот шлёт по расписанию (Р-24). */
-export type BotChoice = Extract<Choice, 'lastWeek' | 'lastMonth'>
+/** Отрезки, которые бот шлёт (Р-24, Р-44); какой из них сегодня — `schedule.ts`. */
+export type BotChoice = Extract<Choice, 'lastWeek' | 'thisWeek' | 'lastMonth'>
 
 /** Итог чтения одного приложения. */
 export type AppRead =

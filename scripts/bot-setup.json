@@ -9,7 +9,7 @@
     "path": ".github/workflows/bot.yml",
     "time": "09:00",
     "zone": "+05:00",
-    "lines": ["- cron:", "BOT_PERIOD:"]
+    "lines": ["- cron:"]
   },
   "secrets": [
     { "name": "TELEGRAM_TOKEN", "source": "telegram", "ask": "Токен бота от @BotFather" },

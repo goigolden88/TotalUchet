@@ -69,6 +69,13 @@ describe('сообщение бота — то же, что «Сводка» (Р
     )
   })
 
+  it('идущая неделя — «Эта неделя», у приложения «идёт, по», как на «Сводке» (Р-44)', () => {
+    // 27.09.2026 — воскресенье: неделя собрана по субботу.
+    const html = text([{ app: SHELF, kind: 'read', summary: summaryOn('2026-09-26') }], { choice: 'thisWeek', today: '2026-09-27' })
+    expect(html).toContain('<b>Мой учёт</b>\nЭта неделя · 21–27 сентября 2026')
+    expect(html).toContain('\nидёт, по 26.09\n<blockquote expandable>Чтение — 1 ч 55 мин')
+  })
+
   it('приложения в порядке человека; ошибка одного — строкой в его блоке, остальные как обычно', () => {
     const html = text([
       { app: POND, kind: 'failed', text: 'срез не отдаёт', badToken: false },
