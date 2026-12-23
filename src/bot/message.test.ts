@@ -117,6 +117,46 @@ describe('сообщение бота — то же, что «Сводка» (Р
   })
 })
 
+describe('«Зовут»: давние срезы — отдельно (Р-41)', () => {
+  const STALE = '2026-09-10'
+  const call = (site: string, day: string) =>
+    `Книги без даты · <b>1</b> · за ${day} — <a href="https://example.org/${site}/#/books">открыть</a>\n<i>по датам добавления всех книг</i>`
+
+  const quietOn = (day: string): Summary => ({ ...summaryOn(day), attention: [] })
+
+  it('снаружи — зовущие по свежим и давние одной строкой; пункты тех и других — в одной цитате', () => {
+    const html = text([
+      { app: SHELF, kind: 'read', summary: summaryOn('2026-09-27', [{ addedOn: null }]) },
+      { app: POND, kind: 'read', summary: summaryOn(STALE, [{ addedOn: null }]) },
+    ])
+    expect(html).toContain(
+      '<b>Зовут</b>: Полка\nДавно не проверялось: Пруд (10.09)\n' +
+        `<blockquote expandable><b>Полка</b>\n${call('shelf', '27.09')}\n<b>Пруд</b> · посчитано 10.09\n${call('pond', '10.09')}</blockquote>`,
+    )
+  })
+
+  it('свежий без пунктов и давний без пунктов — «не зовут», строка давних, цитаты нет', () => {
+    const html = text([
+      { app: SHELF, kind: 'read', summary: quietOn('2026-09-27') },
+      { app: POND, kind: 'read', summary: quietOn(STALE) },
+    ])
+    expect(html).toContain('<b>Зовут</b>\nПриложения сейчас не зовут.\nДавно не проверялось: Пруд (10.09)\n\n<b>Полка</b>')
+  })
+
+  it('все давние — «не известно», а не «не зовут»', () => {
+    const html = text([
+      { app: SHELF, kind: 'read', summary: quietOn(STALE) },
+      { app: { ...POND, name: 'Пруд & <Ко>' }, kind: 'read', summary: summaryOn('2026-09-08', [{ addedOn: null }]) },
+    ])
+    expect(html).toContain(
+      '<b>Зовут</b>\nНе известно: приложения давно не открывали.\n' +
+        'Давно не проверялось: Полка (10.09), Пруд &amp; &lt;Ко&gt; (08.09)\n' +
+        `<blockquote expandable><b>Пруд &amp; &lt;Ко&gt;</b> · посчитано 08.09\n${call('pond', '08.09')}</blockquote>`,
+    )
+    expect(html).not.toContain('не зовут')
+  })
+})
+
 describe('списки названий — снаружи цитаты (Я-43, Р-31)', () => {
   /** Выдуманные списки выдуманной «Полки» (Р-01). */
   const LISTS: NameList[] = [
@@ -183,7 +223,7 @@ describe('токен бота (Р-29)', () => {
 
   it('истекает через 30 дней или раньше — строка в шапке; позже — нет', () => {
     const reads: AppRead[] = [{ app: SHELF, kind: 'read', summary: summaryOn('2026-09-27') }]
-    expect(text(reads, { tokenExpires: '2026-10-28' })).toContain('Токен бота истекает 28.10 — выпусти новый вместе с токеном чтения приложения «Мой учёт».')
+    expect(text(reads, { tokenExpires: '2026-10-28' })).toContain('Токен бота истекает 28.10 — выпусти новый и впиши в секрет READ_TOKEN.')
     expect(text(reads, { tokenExpires: '2026-10-29' })).not.toContain('истекает')
   })
 })

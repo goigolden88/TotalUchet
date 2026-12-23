@@ -76,6 +76,8 @@ const TOKEN = 'fake-family-token'
 const SHELF = 'someone/shelf-data'
 const POND = 'someone/pond-data'
 const MEADOW = 'someone/meadow-data'
+const GROVE = 'someone/grove-data'
+const RAVINE = 'someone/ravine-data'
 
 /** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой. */
 function shelfFiles() {
@@ -134,13 +136,34 @@ function meadowFiles() {
   return files('meadow', { periods, attention: [] }, {}, day)
 }
 
+/** Давно не открытые — для «Давно не проверялось» (Р-41): у «Рощи» в том срезе есть пункт, у «Оврага» нет. */
+function longAgoFiles(app, days, attention) {
+  const day = addDays(DAY, -days)
+  const periods = summaryPeriods(day).map((period) => ({
+    ...period,
+    through: period.to >= day ? day : null,
+    metrics: [{ key: `${app}.walks`, label: 'Прогулки', value: { n: 3, unit: 'count' }, basis: 'по записям прогулок' }],
+  }))
+  return files(app, { periods, attention: attention.map((one) => ({ ...one, day })) }, {}, day)
+}
+
+const GROVE_CALLS = [
+  { key: 'grove.feeders', label: 'Кормушки в дальней части рощи без корма', count: 2, link: '/feeders', basis: 'по записям о кормушках' },
+]
+
 /** Файлы репозитория данных: срез и `meta.json`. */
 function files(app, body, data, day = DAY) {
   const file = summaryFile(buildSummary(body, data, day))
   return { files: { [file.path]: file.content, 'meta.json': `{"app":"${app}","schemaVersion":1}\n` } }
 }
 
-const github = fakeGitHub({ [SHELF]: shelfFiles(), [POND]: pondFiles(), [MEADOW]: meadowFiles() })
+const github = fakeGitHub({
+  [SHELF]: shelfFiles(),
+  [POND]: pondFiles(),
+  [MEADOW]: meadowFiles(),
+  [GROVE]: longAgoFiles('grove', 57, GROVE_CALLS),
+  [RAVINE]: longAgoFiles('ravine', 59, []),
+})
 
 // ─── Экраны ────────────────────────────────────────────────────────────────
 
@@ -158,7 +181,9 @@ const says = (words) => `document.querySelector('#root').innerText.includes(${JS
  * Экраны по порядку. `ready` — признак, что экран открылся; `then` — что
  * нажать после; `opened` — признак, что нажатое сработало. Без `apps` —
  * до того, как приложения добавлены. `stale` — ещё и с «Лугом», давно
- * не открытым: такие экраны — последними, остальные его не видят.
+ * не открытым: такие экраны — последними, остальные его не видят. `longAgo` —
+ * ещё и с «Рощей» и «Оврагом», не открытыми два месяца (Р-41); `onlyLongAgo` —
+ * только с ними.
  */
 const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -177,6 +202,9 @@ const SCREENS = [
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
   { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('посчитано только по') },
   { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('данные только по') },
+  { name: 'calls-stale', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: says('пунктов в том срезе нет') },
+  // Последним: свежие приложения убраны из «Семьи», остались только давние.
+  { name: 'calls-unknown', hash: '/', apps: true, onlyLongAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: says('Не известно: приложения давно не открывали') },
 ]
 
 const wanted = process.argv[2] ?? ''
@@ -504,6 +532,16 @@ async function addApp(name, repo, site) {
   await waitFor(`!document.querySelector('input[name=name]')`)
 }
 
+/** Убрать приложение — кнопкой в его блоке «Семьи». */
+async function dropApp(name) {
+  await act(`location.hash = '/family';`)
+  const block = `byText('button', ${JSON.stringify(name)})?.closest('section')`
+  const drop = `[...(${block}?.querySelectorAll('.btn--danger') ?? [])].find((el) => el.textContent === 'Убрать')`
+  if (!(await waitFor(drop))) throw new Error(`«${name}» в «Семье» не нашлось`)
+  await act(`window.confirm = () => true; ${drop}.click();`)
+  if (!(await waitFor(`!${block}`))) throw new Error(`«${name}» не убралось`)
+}
+
 /** Два приложения и выдуманный токен — в «Синхронизации». */
 async function addData() {
   await addApp('Полка', SHELF, 'https://example.org/shelf/')
@@ -553,11 +591,20 @@ async function takeAll() {
   const rest = chosen.filter((each) => each.apps)
   if (rest.length === 0) return
   await addData()
-  for (const screen of rest.filter((each) => !each.stale)) await show(screen)
+  for (const screen of rest.filter((each) => !each.stale && !each.longAgo && !each.onlyLongAgo)) await show(screen)
   const stale = rest.filter((each) => each.stale)
-  if (stale.length === 0) return
+  const longAgo = rest.filter((each) => each.longAgo)
+  const onlyLongAgo = rest.filter((each) => each.onlyLongAgo)
+  if (stale.length + longAgo.length + onlyLongAgo.length === 0) return
   await addApp('Луг', MEADOW, 'https://example.org/meadow/')
   for (const screen of stale) await show(screen)
+  if (longAgo.length + onlyLongAgo.length === 0) return
+  await addApp('Роща', GROVE, 'https://example.org/grove/')
+  await addApp('Овраг', RAVINE, 'https://example.org/ravine/')
+  for (const screen of longAgo) await show(screen)
+  if (onlyLongAgo.length === 0) return
+  for (const name of ['Полка', 'Пруд', 'Луг']) await dropApp(name)
+  for (const screen of onlyLongAgo) await show(screen)
 }
 
 // ─── Запуск ────────────────────────────────────────────────────────────────

@@ -123,6 +123,16 @@
   margin-top: 8px;
 }
 
+/* «Давно не проверялось» (Р-41): имена с датами не влезли рядом — уходят строкой ниже, целиком. */
+.calls__stale {
+  margin-top: 12px;
+}
+
+.calls__stale .fold__head {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
 .call__head,
 .metric__row {
   display: flex;

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { addDays } from '../shared/core/dates.ts'
 import { buildSummary, type Summary } from '../shared/core/summary.ts'
 import { shelfSummary } from '../shared/testing/shelf.ts'
 import type { App } from '../app/model.ts'
-import { calls } from './attention.ts'
+import { calls, callsBrief, noCallsText, STALE_AFTER_DAYS, staleBrief, type Calls } from './attention.ts'
 
-const AT = '2026-09-24T10:00:00.000Z'
+const TODAY = '2026-09-24'
+const AT = `${TODAY}T10:00:00.000Z`
+
+/** Ни одного увиденного среза. */
+const NOTHING: Calls = { groups: [], stale: [], anyFresh: false, anySeen: false }
 
 /** Выдуманные приложения (Р-01). */
 function app(id: string, order: number, name = `Приложение ${id}`): App {
@@ -21,8 +26,10 @@ const quiet: Summary = { ...withBooks, attention: [] }
 
 describe('«Зовут» (Р-06)', () => {
   it('пункты — по приложениям в их порядке, со счётом, днём, основанием и ссылкой', () => {
-    const result = calls([app('b', 2), app('a', 1)], new Map([['a', withBooks], ['b', withBooks]]))
+    const result = calls([app('b', 2), app('a', 1)], new Map([['a', withBooks], ['b', withBooks]]), TODAY)
     expect(result.anySeen).toBe(true)
+    expect(result.stale).toEqual([])
+    expect(callsBrief(result)).toBe('Приложение a, Приложение b')
     expect(result.groups.map((group) => group.app.id)).toEqual(['a', 'b'])
     expect(result.groups[0]?.items).toEqual([
       {
@@ -38,17 +45,63 @@ describe('«Зовут» (Р-06)', () => {
 
   it('count null — без счёта', () => {
     const attention = withBooks.attention.map((one) => ({ ...one, count: null }))
-    const result = calls([app('a', 1)], new Map([['a', { ...withBooks, attention }]]))
+    const result = calls([app('a', 1)], new Map([['a', { ...withBooks, attention }]]), TODAY)
     expect(result.groups[0]?.items[0]?.count).toBe('')
   })
 
   it('пусто — не зовут, но срез увиден; нет срезов — сказать нечего (Я-21)', () => {
-    expect(calls([app('a', 1)], new Map([['a', quiet]]))).toEqual({ groups: [], anySeen: true })
-    expect(calls([app('a', 1)], new Map())).toEqual({ groups: [], anySeen: false })
+    const result = calls([app('a', 1)], new Map([['a', quiet]]), TODAY)
+    expect(result).toEqual({ groups: [], stale: [], anyFresh: true, anySeen: true })
+    expect(noCallsText(result)).toBe('Приложения сейчас не зовут.')
+    expect(callsBrief(result)).toBe('не зовут')
+    expect(calls([app('a', 1)], new Map(), TODAY)).toEqual(NOTHING)
   })
 
   it('убранное приложение не зовёт', () => {
     const gone = { ...app('a', 1), deleted: true }
-    expect(calls([gone], new Map([['a', withBooks]]))).toEqual({ groups: [], anySeen: false })
+    expect(calls([gone], new Map([['a', withBooks]]), TODAY)).toEqual(NOTHING)
+  })
+})
+
+describe('свежие и давние срезы (Р-41)', () => {
+  /** Срез, посчитанный за столько дней до сегодня. */
+  const old = (summary: Summary, days: number): Summary => ({ ...summary, computedOn: addDays(TODAY, -days) })
+
+  it('срез двухмесячной давности без пунктов — «не известно», а не «не зовут»', () => {
+    const result = calls([app('a', 1)], new Map([['a', { ...quiet, computedOn: '2026-10-20' }]]), '2026-12-23')
+    expect(noCallsText(result)).toBe('Не известно: приложения давно не открывали.')
+    expect(callsBrief(result)).toBe('не известно')
+    expect(result).toMatchObject({ groups: [], anyFresh: false, anySeen: true })
+    expect(result.stale).toEqual([{ app: app('a', 1), items: [], computedOn: '20.10' }])
+  })
+
+  it('с пунктами — в давних, тем же видом, и не среди зовущих', () => {
+    const fresh = calls([app('a', 1)], new Map([['a', withBooks]]), TODAY)
+    const result = calls([app('a', 1)], new Map([['a', old(withBooks, 60)]]), TODAY)
+    expect(result.groups).toEqual([])
+    expect(result.stale[0]?.items).toEqual(fresh.groups[0]?.items)
+  })
+
+  it('ровно предел — ещё свежий, на день больше — давний', () => {
+    expect(STALE_AFTER_DAYS).toBe(7)
+    const edge = calls([app('a', 1)], new Map([['a', old(withBooks, 7)]]), TODAY)
+    expect([edge.groups.length, edge.stale.length]).toEqual([1, 0])
+    const over = calls([app('a', 1)], new Map([['a', old(withBooks, 8)]]), TODAY)
+    expect([over.groups.length, over.stale.length]).toEqual([0, 1])
+  })
+
+  it('один свежий без пунктов и один давний — «не зовут», давний отдельно', () => {
+    const result = calls([app('a', 1), app('b', 2)], new Map([['a', quiet], ['b', old(withBooks, 8)]]), TODAY)
+    expect(noCallsText(result)).toBe('Приложения сейчас не зовут.')
+    expect(callsBrief(result)).toBe('не зовут')
+    expect(result.stale.map((group) => group.app.id)).toEqual(['b'])
+  })
+
+  it('давние — в порядке приложений, а не по давности; убранного нет', () => {
+    const apps = [app('c', 3, 'Пруд'), { ...app('b', 2), deleted: true }, app('a', 1, 'Полка')]
+    const latest = new Map([['a', old(quiet, 10)], ['b', old(withBooks, 10)], ['c', old(withBooks, 30)]])
+    const result = calls(apps, latest, TODAY)
+    expect(result.stale.map((group) => group.app.id)).toEqual(['a', 'c'])
+    expect(staleBrief(result.stale)).toBe('Полка (14.09), Пруд (25.08)')
   })
 })
