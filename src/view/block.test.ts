@@ -110,6 +110,16 @@ describe('полосы у строк серии (Р-35)', () => {
   it('в серии все нули и «не известно» — полос нет', () => {
     expect(bars([minutes('time.group.alpha', 0), unknown('time.group.beta'), minutes('time.group.gamma', 0)])).toEqual([null, null, null])
   })
+
+  it('точка в названии группы серию не рвёт: полоса у каждой, самая длинная — у самой большой (Р-43)', () => {
+    expect(bars([minutes('time.group.работа', 600), minutes('time.group.т.е.х.', 1200), minutes('time.group.отдых', 300)])).toEqual([0.5, 1, 0.25])
+  })
+
+  it('две группы с точкой и общим началом названия — в одной серии с остальными (Р-43)', () => {
+    expect(
+      bars([minutes('time.group.проект 2.0', 100), minutes('time.group.работа', 400), minutes('time.group.проект 2.1', 200), minutes('time.total', 700)]),
+    ).toEqual([0.25, 1, 0.5, null])
+  })
 })
 
 describe('полосы у денежных строк серии (Р-38)', () => {
@@ -164,6 +174,27 @@ describe('полосы у денежных строк серии (Р-38)', () =>
     expect(bars([count('cart.fix.oil', 2), count('cart.fix.tyre', 4), money('cart.pay.fuel', 30_000), money('cart.pay.wash', 60_000)])).toEqual([
       0.5, 1, 0.5, 1,
     ])
+  })
+
+  /** Строки одной выдуманной машины: итог, виды трат, пробег, цена километра, штрафы. */
+  const car = (id: string, fuel: number, wash: number, km: Metric['value'], fines: number): Metric[] => [
+    money(`car.${id}.spend`, fuel + wash),
+    money(`car.${id}.spend.fuel`, fuel),
+    money(`car.${id}.spend.wash`, wash),
+    { key: `car.${id}.km`, label: 'Пробег', value: km, basis: 'по одометру' },
+    money(`car.${id}.kmCost`, 900),
+    count(`car.${id}.fine.count`, fines),
+  ]
+
+  it('под началом вперемешку единицы — начало длиннее: у двух машин полосы только у видов трат, масштаб у каждой свой (Р-43)', () => {
+    expect(bars([...car('one', 100_000, 50_000, { n: 300, unit: 'km' }, 2), ...car('two', 200_000, 800_000, { n: 900, unit: 'km' }, 1)])).toEqual([
+      ...[null, 1, 0.5, null, null, null],
+      ...[null, 0.25, 1, null, null, null],
+    ])
+  })
+
+  it('ноль штрафов и неизвестный пробег итог в серию не пускают: единица нуля — тоже единица (Р-43)', () => {
+    expect(bars(car('one', 100_000, 50_000, { unknown: 'no-data', text: 'записей нет' }, 0))).toEqual([null, 1, 0.5, null, null, null])
   })
 })
 

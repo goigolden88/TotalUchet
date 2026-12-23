@@ -104,11 +104,12 @@ function shelfFiles() {
   return { files: { ...slice.files, 'books/undated.json': shelf, ...Object.fromEntries(read) } }
 }
 
-/** «Пруд»: счёт, минуты по группам и траты одной валюты — строки с полосами (Р-35, Р-38). */
+/** «Пруд»: счёт, минуты по группам — одна с точкой в названии (Р-43) — и траты одной валюты: строки с полосами (Р-35, Р-38). */
 function pondFiles() {
   const time = [
-    ['pond.total', 'Всего у пруда', 180],
+    ['pond.total', 'Всего у пруда', 420],
     ['pond.group.morning', 'Утром у пруда', 120],
+    ['pond.group.пруд 2.0', 'Пруд 2.0', 240],
     ['pond.group.evening', 'Вечером у пруда', 60],
     ['pond.group.night', 'Ночью у пруда', 0],
   ]
