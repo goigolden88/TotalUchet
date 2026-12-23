@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { App } from '../app/model.ts'
+import { askHref, spanLabel } from '../ask/span.ts'
 import { CHANGES } from '../changes.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { formatDateLong, formatPeriod } from '../shared/core/dates.ts'
@@ -80,6 +81,20 @@ export function Summary() {
             {reading > 0 ? 'Читаю…' : 'Обновить'}
           </button>
         </div>
+      )}
+
+      {token && apps && apps.length > 0 && (
+        <Fold id="summary:ask" title="Спросить ИИ">
+          <p className="muted">Записи приложений за период — одним файлом вместе с вопросом.</p>
+          <div className="row row--wrap">
+            <Link className="btn" to={askHref('year')}>
+              {spanLabel('year', day)}
+            </Link>
+            <Link className="btn" to={askHref('quarter')}>
+              За {spanLabel('quarter', day)}
+            </Link>
+          </div>
+        </Fold>
       )}
 
       {calling?.anySeen && (

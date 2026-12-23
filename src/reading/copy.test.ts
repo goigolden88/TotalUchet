@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   anyCopied,
   COPY_FORMAT,
+  copyApp,
   copyFamily,
   copyFileName,
   copyLine,
@@ -13,6 +14,7 @@ import {
 } from './copy.ts'
 import { fakeGitHub } from './fakeGitHub.ts'
 import { failureText } from './read.ts'
+import { blobSha } from '../shared/core/github.ts'
 
 /** Выдуманные: приложения, репозитории, файлы, токен (Р-01). */
 const TOKEN = 'fake-family-token'
@@ -123,6 +125,31 @@ describe('копия всей семьи (Р-36)', () => {
     expect(copyFileName(DAY)).toBe('family-2026-10-21.json')
     const one: AppCopy = { ...SHELF, commit: 'c', files: [{ path: 'a.json', text: '' }] }
     expect(copyLine(one)).toBe('в копии: 1 файл')
+  })
+})
+
+describe('не весь репозиторий — для «Спросить ИИ» (Р-41)', () => {
+  const blobs = (github: ReturnType<typeof fakeGitHub>) => github.paths.filter((path) => path.includes('git/blobs/'))
+
+  it('с отбором качаются только нужные файлы', async () => {
+    const github = fakeGitHub({ [SHELF.dataRepo]: { files: SHELF_FILES } })
+    const result = await copyApp(SHELF, TOKEN, github.fetch, { wanted: (path) => path.startsWith('books/') })
+    const path = 'books/2026-09.json'
+    expect(result).toMatchObject({ files: [{ path, text: SHELF_FILES[path] }] })
+    expect(blobs(github)).toEqual([`${SHELF.dataRepo}/git/blobs/${await blobSha(SHELF_FILES[path])}`])
+  })
+
+  it('уже скачанный файл второй раз не качается, изменённый — качается', async () => {
+    const files: Record<string, string> = { ...SHELF_FILES }
+    const github = fakeGitHub({ [SHELF.dataRepo]: { files } })
+    const texts = new Map<string, string>()
+    const first = await copyApp(SHELF, TOKEN, github.fetch, { texts })
+    expect(blobs(github)).toHaveLength(3)
+    expect(await copyApp(SHELF, TOKEN, github.fetch, { texts })).toEqual(first)
+    expect(blobs(github)).toHaveLength(3)
+    files['books/2026-09.json'] = '[]\n'
+    expect(await copyApp(SHELF, TOKEN, github.fetch, { texts })).toMatchObject({ files: expect.arrayContaining([{ path: 'books/2026-09.json', text: '[]\n' }]) })
+    expect(blobs(github)).toHaveLength(4)
   })
 })
 
