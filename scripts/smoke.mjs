@@ -31,6 +31,7 @@ import { DEFAULT_TITLE } from '../src/ui/title.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 // Список для бота разбирается той же функцией, что у самого бота (Р-28).
 import { LIST_FILE, parseBotList } from '../src/bot/list.ts'
+import { DEFAULT_LAST_DAY, LAST_DAYS, lastDayHint } from '../src/bot/schedule.ts'
 import { copyFileName, OWN_NOT_SET } from '../src/reading/copy.ts'
 import { askHref, askYear, spanLabel } from '../src/ask/span.ts'
 import { config } from '../src/app/config.ts'
@@ -195,6 +196,11 @@ const HELPERS = `
     const setter = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set;
     setter.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  // Выпадающий список: React слушает у него change, а не input.
+  const setOption = (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
   };
   const blur = (el) => {
     el.blur();
@@ -426,12 +432,32 @@ function expectedReading(choice) {
 /**
  * «Настройки» → «Телеграм-бот» (Р-28): список скачивается файлом, в нём
  * приложения, название и адрес «Сводки» — ни токена, ни срезов, ни связок.
- * Разбирается той же функцией, что у бота.
+ * Разбирается той же функцией, что у бота. По какой день собирать неделю
+ * (Р-44): выбрана суббота — подсказка про воскресенье, в файле суббота.
  */
 async function botList() {
   await go('/settings')
   await act(`byText('button', 'Телеграм-бот').click();`)
   await sleep(300)
+  const before = await screen()
+  check('«Телеграм-бот»: по умолчанию — неделя целиком', has(before, lastDayHint(DEFAULT_LAST_DAY, DAY)), line(before, 'Придёт в'))
+  check(
+    '«Телеграм-бот»: дни — четверг, пятница, суббота, воскресенье',
+    (await run(`[...document.querySelectorAll('select[name=lastDay] option')].map((el) => el.textContent).join(',')`)) ===
+      LAST_DAYS.map((item) => item.label).join(','),
+  )
+  await act(`setOption(document.querySelector('select[name=lastDay]'), 'saturday');`)
+  await sleep(300)
+  const picked = await screen()
+  check(
+    '«Телеграм-бот»: суббота — подсказка с воскресеньем и датами, сказано скачать заново',
+    has(picked, 'Придёт в воскресенье утром') && has(picked, lastDayHint('saturday', DAY)) && has(picked, 'Скачай список заново'),
+    line(picked, 'Придёт в'),
+  )
+  // Ушёл с экрана и вернулся — выбор на месте: помнит устройство.
+  await go('/')
+  await go('/settings')
+  check('«Телеграм-бот»: выбор помнит устройство', (await run(`document.querySelector('select[name=lastDay]')?.value`)) === 'saturday')
   await act(`byText('button', 'Скачать список для бота').click();`)
   await sleep(1000)
   check('«Телеграм-бот»: список сохранён', has(await screen(), 'положи его в репозиторий бота'))
@@ -448,6 +474,7 @@ async function botList() {
         parsed.list.summaryUrl === APP,
       `${parsed.list.apps.map((app) => app.name).join(',')} · ${parsed.list.summaryUrl}`,
     )
+    check('«Телеграм-бот»: в списке — выбранная суббота', parsed.list.lastDay === 'saturday', parsed.list.lastDay)
   }
   check('«Телеграм-бот»: ни токена, ни срезов, ни связок в файле', text !== '' && !text.includes(TOKEN) && !text.includes('"periods"') && !text.includes('"rows"'))
   await act(`byText('button', 'Телеграм-бот').click();`)

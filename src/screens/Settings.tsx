@@ -12,13 +12,16 @@ import { InstallNote } from '../shared/ui/Install.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
+import { useToday } from '../shared/ui/useToday.ts'
 import type { App } from '../app/model.ts'
 import { botList, LIST_FILE, listText } from '../bot/list.ts'
+import { DEFAULT_LAST_DAY, isLastDay, LAST_DAYS, lastDayHint, type LastDay } from '../bot/schedule.ts'
 import { anyCopied, copyFamily, copyFileName, copyLine, ownRepo, type AppCopy } from '../reading/copy.ts'
 import { checkAccess, type Access } from '../reading/read.ts'
 import { DEFAULT_TITLE, MAX_TITLE } from '../ui/title.ts'
 import { useApps } from '../ui/useApps.ts'
 import { useBase, type BaseCounts } from '../ui/useBase.ts'
+import { useLastDay } from '../ui/useLastDay.ts'
 import { saveTitle, useTitle } from '../ui/useTitle.ts'
 import { useToken } from '../ui/useToken.ts'
 import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
@@ -444,13 +447,30 @@ const BOT_GUIDE = 'https://github.com/goigolden88/TotalUchet/blob/main/docs/06-�
 
 /**
  * Список для Телеграм-бота файлом (Р-28): бот живёт в приватном репозитории
- * человека и этого устройства не видит. В файле — приложения, своё название
- * и адрес «Сводки»; ни токена, ни срезов, ни связок.
+ * человека и этого устройства не видит. В файле — приложения, своё название,
+ * адрес «Сводки» и по какой день собирать неделю (Р-44); ни токена, ни срезов,
+ * ни связок.
  */
 function BotSection() {
   const apps = useApps()
   const title = useTitle()
+  const day = useToday()
+  const { lastDay, save } = useLastDay()
+  /** День сменили, а список с тех пор не скачан. */
+  const [changed, setChanged] = useState(false)
   const [note, setNote] = useState('')
+  const [error, setError] = useState('')
+
+  async function pick(next: LastDay) {
+    setNote('')
+    setError('')
+    try {
+      await save(next)
+      setChanged(true)
+    } catch (failure) {
+      setError(`Не сохранилось: ${describe(failure)}`)
+    }
+  }
 
   return (
     <Fold id="settings:bot" title="Телеграм-бот" summary="список — файлом" folded>
@@ -459,6 +479,31 @@ function BotSection() {
         приложений с основаниями. Живёт он в твоём приватном репозитории на GitHub и этого устройства не видит —
         список приложений ему нужен файлом.
       </p>
+      <div className="bot__day">
+        <label className="field">
+          <span>По какой день собирать неделю</span>
+          <select
+            name="lastDay"
+            value={lastDay ?? DEFAULT_LAST_DAY}
+            disabled={lastDay === null}
+            onChange={(event) => {
+              const next = event.target.value
+              if (isLastDay(next)) void pick(next)
+            }}
+          >
+            {LAST_DAYS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {lastDay && <p className="muted">{lastDayHint(lastDay, day)}</p>}
+      </div>
+      {changed && apps && apps.length > 0 && (
+        <p>Скачай список заново и положи в репозиторий бота — до этого бот работает по-старому.</p>
+      )}
+      {error && <p className="error">{error}</p>}
       {apps?.length === 0 ? (
         <p className="muted">
           Приложений пока нет — сначала добавь их во вкладке «{FAMILY_TAB.name}».
@@ -468,10 +513,11 @@ function BotSection() {
           <button
             type="button"
             className="btn"
-            disabled={!apps}
+            disabled={!apps || !lastDay}
             onClick={() => {
-              if (!apps) return
-              download(LIST_FILE, listText(botList(apps, title, window.location.href)))
+              if (!apps || !lastDay) return
+              download(LIST_FILE, listText(botList(apps, title, window.location.href, lastDay)))
+              setChanged(false)
               setNote('Файл сохранён — положи его в репозиторий бота')
             }}
           >
@@ -480,7 +526,7 @@ function BotSection() {
         </div>
       )}
       <p className="muted">
-        В файле — имена приложений, их репозитории данных и сайты; токена и срезов в нём нет. Поменял приложения
+        В файле — имена приложений, их репозитории данных и сайты и выбранный день; токена и срезов в нём нет. Поменял приложения
         в «{FAMILY_TAB.name}» — скачай и положи файл заново. В Телеграм уходит всё, что видно на «Сводке», и остаётся
         в истории чата.
       </p>

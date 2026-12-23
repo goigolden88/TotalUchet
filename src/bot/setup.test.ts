@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import ownSetup from '../../scripts/bot-setup.json?raw'
 import ownTemplate from '../../scripts/bot-workflow.yml?raw'
+import { parsePeriod } from './schedule.ts'
 import {
   botUsername,
   chatFromUpdates,
@@ -167,16 +168,24 @@ describe('своё описание и шаблон', () => {
     expect(own.ok).toBe(true)
     if (!own.ok) return
     expect(renderWorkflow(own.config, ownTemplate, 300)).toEqual({ ok: true, text: ownTemplate })
-    expect(cronExpressions(own.config, ownTemplate)).toEqual(['0 4 * * 1', '0 4 1 * *'])
+    // Один и ежедневный: слать ли сегодня, решает код (Р-44).
+    expect(cronExpressions(own.config, ownTemplate)).toEqual(['0 4 * * *'])
+    expect(ownTemplate.match(/- cron:/g)).toHaveLength(1)
   })
 
-  it('при +03:00 — 06:00 UTC в обеих строках cron и в условии отрезка', () => {
+  it('по расписанию — `auto`, вручную — выбранный отрезок; все значения бот знает', () => {
+    expect(ownTemplate).toContain("BOT_PERIOD: ${{ inputs.period || 'auto' }}")
+    const options = /options: \[([^\]]*)\]/.exec(ownTemplate)?.[1]?.split(', ') ?? []
+    expect(options).toEqual(['lastWeek', 'thisWeek', 'lastMonth'])
+    for (const option of [...options, 'auto']) expect(parsePeriod(option)).toBe(option)
+  })
+
+  it('при +03:00 — 06:00 UTC', () => {
     if (!own.ok) return
     const rendered = renderWorkflow(own.config, ownTemplate, 180)
     expect(rendered.ok).toBe(true)
     if (!rendered.ok) return
-    expect(cronExpressions(own.config, rendered.text)).toEqual(['0 6 * * 1', '0 6 1 * *'])
-    expect(rendered.text).toContain("github.event.schedule == '0 6 1 * *'")
+    expect(cronExpressions(own.config, rendered.text)).toEqual(['0 6 * * *'])
     expect(rendered.text).not.toContain('+05:00')
   })
 })

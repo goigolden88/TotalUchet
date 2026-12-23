@@ -55,7 +55,7 @@ function input(telegram: RunInput['telegram'], over: Partial<RunInput> = {}): Ru
     listText: LIST,
     readToken: TOKEN,
     chat: CHAT,
-    choice: 'lastWeek',
+    period: 'lastWeek',
     today: TODAY,
     telegram,
     fetch: fakeGitHub({ [SHELF.dataRepo]: WITH_SLICE, [POND.dataRepo]: { files: {} } }).fetch,
@@ -71,7 +71,7 @@ describe('запуск бота (Р-23…Р-29)', () => {
   it('личный чат: читает оба приложения, шлёт одно сообщение HTML без превью', async () => {
     const { telegram, sent } = fakeTelegram()
     const github = fakeGitHub({ [SHELF.dataRepo]: WITH_SLICE, [POND.dataRepo]: { files: {} } })
-    expect(await runBot(input(telegram, { fetch: github.fetch }))).toBe(1)
+    expect(await runBot(input(telegram, { fetch: github.fetch }))).toEqual({ kind: 'sent', parts: 1 })
     expect(sent[0]).toEqual({ method: 'getChat', body: { chat_id: CHAT } })
     const [message] = messages(sent)
     expect(message?.body).toMatchObject({ chat_id: CHAT, parse_mode: 'HTML', disable_notification: false, link_preview_options: { is_disabled: true } })
@@ -112,6 +112,67 @@ describe('запуск бота (Р-23…Р-29)', () => {
     const broken = fakeTelegram()
     await runBot(input(broken.telegram, { listText: '{' }))
     expect(messages(broken.sent)[0]?.body.text).toContain('не читается: файл — не JSON.')
+  })
+})
+
+describe('ежедневный запуск: слать ли — решает день (Р-44)', () => {
+  const SATURDAY = listText(botList([SHELF, POND], 'Мой учёт', 'https://example.org/meta/', 'saturday'))
+  /** 27.09.2026 — воскресенье, 01.08.2027 — тоже, и 1-е число. */
+  const SUNDAY = '2026-09-27'
+
+  it('не тот день — ни одного запроса ни к GitHub, ни к Телеграму', async () => {
+    for (const over of [
+      { listText: LIST, today: SUNDAY },
+      { listText: SATURDAY, today: TODAY },
+      { listText: null, today: SUNDAY },
+    ]) {
+      const { telegram, urls } = fakeTelegram()
+      const github = fakeGitHub({ [SHELF.dataRepo]: WITH_SLICE, [POND.dataRepo]: WITH_SLICE })
+      const result = await runBot(input(telegram, { period: 'auto', fetch: github.fetch, ...over }))
+      expect(result).toMatchObject({ kind: 'quiet', log: expect.stringContaining('сегодня сводки по расписанию нет') })
+      expect(urls).toEqual([])
+      expect(github.paths).toEqual([])
+    }
+  })
+
+  it('в свой день — сводка: воскресенье — «Прошлая неделя», суббота — «Эта неделя»', async () => {
+    const sunday = fakeTelegram()
+    expect(await runBot(input(sunday.telegram, { period: 'auto' }))).toEqual({ kind: 'sent', parts: 1 })
+    expect(messages(sunday.sent)[0]?.body.text).toContain('Прошлая неделя · 21–27 сентября 2026')
+
+    const saturday = fakeTelegram()
+    await runBot(input(saturday.telegram, { period: 'auto', listText: SATURDAY, today: SUNDAY }))
+    expect(messages(saturday.sent)[0]?.body.text).toContain('Эта неделя · 21–27 сентября 2026')
+  })
+
+  it('совпало с 1-м числом — два сообщения, сначала неделя; срезы читаются один раз', async () => {
+    const { telegram, sent } = fakeTelegram()
+    const github = fakeGitHub({ [SHELF.dataRepo]: WITH_SLICE, [POND.dataRepo]: WITH_SLICE })
+    await runBot(input(telegram, { period: 'auto', listText: SATURDAY, today: '2027-08-01', fetch: github.fetch }))
+    const texts = messages(sent).map((message) => String(message.body.text))
+    expect(texts).toHaveLength(2)
+    expect(texts[0]).toContain('Эта неделя · ')
+    expect(texts[1]).toContain('Прошлый месяц · ')
+    expect(github.paths.filter((path) => path.includes('/git/blobs/'))).toHaveLength(2)
+  })
+
+  it('список не читается, понедельник — сообщение об этом', async () => {
+    const { telegram, sent } = fakeTelegram()
+    await runBot(input(telegram, { period: 'auto', listText: null }))
+    expect(messages(sent)[0]?.body.text).toContain('не читается: файла нет.')
+  })
+
+  it('отрезок задан — уходит сразу, день и выбор не смотрятся', async () => {
+    for (const [period, label] of [
+      ['lastWeek', 'Прошлая неделя'],
+      ['lastMonth', 'Прошлый месяц'],
+      ['thisWeek', 'Эта неделя'],
+    ] as const) {
+      const { telegram, sent } = fakeTelegram()
+      await runBot(input(telegram, { period, listText: SATURDAY, today: '2026-09-23' }))
+      expect(messages(sent)).toHaveLength(1)
+      expect(messages(sent)[0]?.body.text).toContain(`${label} · `)
+    }
   })
 })
 
