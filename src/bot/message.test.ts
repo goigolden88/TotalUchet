@@ -93,10 +93,10 @@ describe('сообщение бота — то же, что «Сводка» (Р
     expect(text([{ app: SHELF, kind: 'failed', text: 'срез не отдаёт', badToken: false }])).not.toContain('Зовут')
   })
 
-  it('срез старше недели — «не известно», не соседняя неделя', () => {
-    expect(text([{ app: SHELF, kind: 'read', summary: summaryOn('2026-09-10') }])).toContain(
-      'не известно: срез посчитан 10.09, этой недели в нём нет',
-    )
+  it('срез старше недели — «Давно не открывали» с днём, не соседняя неделя (Р-45)', () => {
+    const html = text([{ app: SHELF, kind: 'read', summary: summaryOn('2026-09-10') }])
+    expect(html).toContain('\n\n<b>Давно не открывали</b>: Полка — с 10.09\n\n')
+    expect(html).not.toContain('<b>Полка</b>\nпосчитано')
   })
 
   it('подписи и основания экранируются', () => {
@@ -142,12 +142,14 @@ describe('«Зовут»: давние срезы — отдельно (Р-42)',
     )
   })
 
-  it('свежий без пунктов и давний без пунктов — «не зовут», строка давних, цитаты нет', () => {
+  it('свежий без пунктов и давний без пунктов — «не зовут»; давнего называет только «Давно не открывали» (Р-45)', () => {
     const html = text([
       { app: SHELF, kind: 'read', summary: quietOn('2026-09-27') },
       { app: POND, kind: 'read', summary: quietOn(STALE) },
     ])
-    expect(html).toContain('<b>Зовут</b>\nПриложения сейчас не зовут.\nДавно не проверялось: Пруд (10.09)\n\n<b>Полка</b>')
+    expect(html).toContain('<b>Зовут</b>\nПриложения сейчас не зовут.\n\n<b>Полка</b>')
+    expect(html).not.toContain('Давно не проверялось')
+    expect(html).toContain('<b>Давно не открывали</b>: Пруд — с 10.09')
   })
 
   it('все давние — «не известно», а не «не зовут»', () => {
@@ -157,10 +159,64 @@ describe('«Зовут»: давние срезы — отдельно (Р-42)',
     ])
     expect(html).toContain(
       '<b>Зовут</b>\nНе известно: приложения давно не открывали.\n' +
-        'Давно не проверялось: Полка (10.09), Пруд &amp; &lt;Ко&gt; (08.09)\n' +
+        'Давно не проверялось: Пруд &amp; &lt;Ко&gt; (08.09)\n' +
         `<blockquote expandable><b>Пруд &amp; &lt;Ко&gt;</b> · посчитано 08.09\n${call('pond', '08.09')}</blockquote>`,
     )
+    expect(html).toContain('<b>Давно не открывали</b>: Полка — с 10.09, Пруд &amp; &lt;Ко&gt; — с 08.09')
     expect(html).not.toContain('не зовут')
+  })
+})
+
+describe('живые — блоками, остальные — одной строкой на группу (Р-45)', () => {
+  const quiet = (day: string): Summary => ({ ...summaryOn(day), attention: [] })
+  const app = (order: number, name: string): App => ({ ...SHELF, id: `B${order}`, name, order })
+  const zeros = (): Summary => {
+    const base = quiet('2026-09-27')
+    const metrics: Metric[] = [{ key: 'k', label: 'Прогулки', value: { n: 0, unit: 'count' }, basis: 'по записям' }]
+    return { ...base, periods: base.periods.map((period) => ({ ...period, metrics })) }
+  }
+
+  it('две спящие — одна строка; живое — выше них, хоть по порядку человека и последнее', () => {
+    const parts = botMessage(
+      input([
+        { app: app(1, 'Луг'), kind: 'read', summary: quiet('2026-09-10') },
+        { app: app(2, 'Роща'), kind: 'read', summary: quiet('2026-08-20') },
+        { app: app(3, 'Ручей'), kind: 'read', summary: zeros() },
+        { app: app(4, 'Полка'), kind: 'read', summary: quiet('2026-09-27') },
+      ]),
+    )
+    expect(parts.map((part) => part.silent)).toEqual([false])
+    const html = parts[0]?.html ?? ''
+    expect(html).toContain('</blockquote>\n\n<b>Без записей за этот отрезок</b>: Ручей\n<b>Давно не открывали</b>: Луг — с 10.09, Роща — с 20.08\n\n<a ')
+    expect(html.indexOf('<b>Полка</b>\nпосчитано')).toBeLessThan(html.indexOf('Без записей'))
+    expect(html).not.toContain('Прогулки')
+  })
+
+  it('живых нет — одна часть без звука и короче 600 знаков при пяти приложениях', () => {
+    const reads: AppRead[] = ['Полка', 'Пруд', 'Луг', 'Роща', 'Ручей'].map((name, index) => ({
+      app: app(index, name),
+      kind: 'read',
+      summary: index === 4 ? zeros() : quiet('2026-08-20'),
+    }))
+    const parts = botMessage(input(reads))
+    expect(parts).toHaveLength(1)
+    expect(parts[0]?.silent).toBe(true)
+    expect(parts[0]?.html.length).toBeLessThan(600)
+    expect(parts[0]?.html).toContain('<b>Зовут</b>\nПриложения сейчас не зовут.')
+    expect(parts[0]?.html).not.toContain('<blockquote')
+  })
+
+  it('ни одного среза не прочитано — со звуком: это поломка, а не тихая неделя', () => {
+    const parts = botMessage(input([{ app: SHELF, kind: 'failed', text: 'нет связи', badToken: false }]))
+    expect(parts.map((part) => part.silent)).toEqual([false])
+  })
+
+  it('идущая неделя — рядом прошлая, теми же словами, что на экране', () => {
+    const sessions = [...SESSIONS, { id: 's0', updatedAt: '2026-09-17T08:00:00.000Z', date: '2026-09-16', bookId: 'b', minutes: 40 }]
+    const summary = buildSummary(shelfSummary({ sessions, books: [] }, '2026-09-27'), {}, '2026-09-27')
+    const html = text([{ app: SHELF, kind: 'read', summary }], { choice: 'thisWeek', today: '2026-09-27' })
+    expect(html).toContain('Чтение — 1 ч 55 мин · за всю прошлую — 40 мин\n<i>')
+    expect(text([{ app: SHELF, kind: 'read', summary }])).not.toContain('за всю прошлую')
   })
 })
 
@@ -190,10 +246,10 @@ describe('списки названий — снаружи цитаты (Я-43, 
     }
   })
 
-  it('отрезка нет в срезе — списки на месте', () => {
+  it('отрезка нет в срезе — приложение одной строкой, списков в сообщении нет (Р-45)', () => {
     const html = text([{ app: SHELF, kind: 'read', summary: { ...summaryOn('2026-09-10'), lists: LISTS } }])
-    expect(html).toContain('<b>Читаю</b>: Яблоко, Борода')
-    expect(html).toContain('не известно: срез посчитан 10.09, этой недели в нём нет')
+    expect(html).toContain('<b>Давно не открывали</b>: Полка — с 10.09')
+    expect(html).not.toContain('Яблоко')
   })
 
   it('нет раздела — блок как прежде', () => {
@@ -246,7 +302,7 @@ describe('полосы у строк серии (Р-35)', () => {
   const unknown = (key: string): Metric => ({ key, label: key, value: { unknown: 'no-data', text: 'записей нет' }, basis: `основание ${key}` })
   const bar = (length: number) => BAR_CHAR.repeat(length)
 
-  it('полоса — между строкой и основанием; наибольшая — 10 делений; «Всего», «Без группы», план, ноль и «не известно» — без полосы', () => {
+  it('полоса — между строкой и основанием; наибольшая — 10 делений; «Всего», «Без группы», план — без полосы; ноль и «не известно» — счётом в конце (Р-45)', () => {
     const html = text([
       {
         app: SHELF,
@@ -269,10 +325,9 @@ describe('полосы у строк серии (Р-35)', () => {
         `time.group.beta — 30 мин\n${bar(3)}\n<i>основание time.group.beta</i>\n` +
         'time.ungrouped — 1 ч\n<i>основание time.ungrouped</i>\n' +
         `time.group.alpha — 2 ч\n${bar(BAR_WIDTH)}\n<i>основание time.group.alpha</i>\n` +
-        'time.group.gamma — 0 мин\n<i>основание time.group.gamma</i>\n' +
-        'time.group.delta — не известно — записей нет\n<i>основание time.group.delta</i>\n' +
         'plan.planned — 5\n<i>основание plan.planned</i>\n' +
-        'plan.done — 3\n<i>основание plan.done</i></blockquote>',
+        'plan.done — 3\n<i>основание plan.done</i>\n' +
+        'Ещё нулевых: 1 · не известно: 1</blockquote>',
     )
   })
 

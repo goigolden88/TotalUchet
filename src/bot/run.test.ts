@@ -17,7 +17,8 @@ const SHELF: App = { id: 'A1', updatedAt: '', name: 'Полка', dataRepo: 'som
 const POND: App = { id: 'A2', updatedAt: '', name: 'Пруд', dataRepo: 'someone/pond-data', site: 'https://example.org/pond/', order: 2 }
 const LIST = listText(botList([SHELF, POND], 'Мой учёт', 'https://example.org/meta/'))
 
-const SLICE = summaryFile(buildSummary(shelfSummary({ sessions: [], books: [] }, '2026-09-27'), {}, '2026-09-27'))
+const SESSIONS = [{ id: 's1', updatedAt: '2026-09-26T08:00:00.000Z', date: '2026-09-26', bookId: 'b', minutes: 90 }]
+const SLICE = summaryFile(buildSummary(shelfSummary({ sessions: SESSIONS, books: [] }, '2026-09-27'), {}, '2026-09-27'))
 const WITH_SLICE: FakeRepo = { files: { [SLICE.path]: SLICE.content } }
 
 type Sent = { method: string; body: Record<string, unknown> }
@@ -80,6 +81,14 @@ describe('запуск бота (Р-23…Р-29)', () => {
     // Только summary.json и только токеном чтения (Я-11, Я-34).
     expect(github.paths.filter((path) => path.includes('/git/blobs/'))).toHaveLength(1)
     expect(new Set(github.auth)).toEqual(new Set([`Bearer ${TOKEN}`]))
+  })
+
+  it('живых нет — одно сообщение без звука, а не молчание (Р-45)', async () => {
+    const { telegram, sent } = fakeTelegram()
+    const old = summaryFile(buildSummary(shelfSummary({ sessions: [], books: [] }, '2026-07-20'), {}, '2026-07-20'))
+    const github = fakeGitHub({ [SHELF.dataRepo]: { files: { [old.path]: old.content } }, [POND.dataRepo]: { files: {} } })
+    expect(await runBot(input(telegram, { fetch: github.fetch }))).toEqual({ kind: 'sent', parts: 1 })
+    expect(messages(sent)[0]?.body).toMatchObject({ disable_notification: true, text: expect.stringContaining('<b>Давно не открывали</b>: Полка — с 20.07') })
   })
 
   it('чат не личный — ничего не читается и не шлётся (Я-33, Р-25)', async () => {

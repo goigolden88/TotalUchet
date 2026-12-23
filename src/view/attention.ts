@@ -6,7 +6,8 @@
  *
  * Давний срез о нынешних днях не знает ничего: его пункты — отдельно,
  * в «Давно не проверялось», а «не зовут» говорится только по свежим (Р-42).
- * Делится здесь — одинаково для «Сводки» и бота.
+ * Делится здесь — одинаково для «Сводки» и бота. Давний срез без пунктов
+ * здесь не назван: его приложение называет «Давно не открывали» (Р-45).
  */
 
 import { daysBetween, type DateStr } from '../shared/core/dates.ts'
@@ -36,13 +37,13 @@ export type CallItem = {
 
 export type CallGroup = { app: App; items: CallItem[] }
 
-/** Приложение с давним срезом: день расчёта — «ДД.ММ»; пунктов может не быть. */
+/** Приложение с давним срезом и пунктами в нём: день расчёта — «ДД.ММ». */
 export type StaleGroup = CallGroup & { computedOn: string }
 
 export type Calls = {
   /** Кто зовёт — по свежим срезам; без пунктов приложения здесь нет. */
   groups: CallGroup[]
-  /** Все приложения с давним срезом, и без пунктов тоже. */
+  /** Приложения с давним срезом, у которых в нём есть пункты (Р-45). */
   stale: StaleGroup[]
   /** Есть ли хоть один свежий срез. Нет — «не зовут» сказать не из чего (Р-42). */
   anyFresh: boolean
@@ -69,18 +70,19 @@ export function calls(apps: readonly App[], latest: ReadonlyMap<string, Summary>
   const groups: CallGroup[] = []
   const stale: StaleGroup[] = []
   let anyFresh = false
+  let anySeen = false
   for (const app of ordered(apps)) {
     const summary = latest.get(app.id)
     if (!summary) continue
+    anySeen = true
+    const isStale = daysBetween(summary.computedOn, today) > STALE_AFTER_DAYS
+    if (!isStale) anyFresh = true
     const items = summary.attention.map((one) => item(app, one))
-    if (daysBetween(summary.computedOn, today) > STALE_AFTER_DAYS) {
-      stale.push({ app, items, computedOn: shortDate(summary.computedOn) })
-      continue
-    }
-    anyFresh = true
-    if (items.length > 0) groups.push({ app, items })
+    if (items.length === 0) continue
+    if (isStale) stale.push({ app, items, computedOn: shortDate(summary.computedOn) })
+    else groups.push({ app, items })
   }
-  return { groups, stale, anyFresh, anySeen: anyFresh || stale.length > 0 }
+  return { groups, stale, anyFresh, anySeen }
 }
 
 /** Фраза вместо пунктов, когда по свежим срезам никто не зовёт. */

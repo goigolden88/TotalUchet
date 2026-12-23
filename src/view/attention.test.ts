@@ -71,8 +71,8 @@ describe('свежие и давние срезы (Р-42)', () => {
     const result = calls([app('a', 1)], new Map([['a', { ...quiet, computedOn: '2026-10-20' }]]), '2026-12-23')
     expect(noCallsText(result)).toBe('Не известно: приложения давно не открывали.')
     expect(callsBrief(result)).toBe('не известно')
-    expect(result).toMatchObject({ groups: [], anyFresh: false, anySeen: true })
-    expect(result.stale).toEqual([{ app: app('a', 1), items: [], computedOn: '20.10' }])
+    // Самого приложения в давних нет: пунктов у него нет, его называет «Давно не открывали» (Р-45).
+    expect(result).toEqual({ groups: [], stale: [], anyFresh: false, anySeen: true })
   })
 
   it('с пунктами — в давних, тем же видом, и не среди зовущих', () => {
@@ -97,9 +97,9 @@ describe('свежие и давние срезы (Р-42)', () => {
     expect(result.stale.map((group) => group.app.id)).toEqual(['b'])
   })
 
-  it('давние — в порядке приложений, а не по давности; убранного нет', () => {
-    const apps = [app('c', 3, 'Пруд'), { ...app('b', 2), deleted: true }, app('a', 1, 'Полка')]
-    const latest = new Map([['a', old(quiet, 10)], ['b', old(withBooks, 10)], ['c', old(withBooks, 30)]])
+  it('давние — в порядке приложений, а не по давности; убранного и того, у кого пунктов нет, — нет', () => {
+    const apps = [app('d', 4), app('c', 3, 'Пруд'), { ...app('b', 2), deleted: true }, app('a', 1, 'Полка')]
+    const latest = new Map([['a', old(withBooks, 10)], ['b', old(withBooks, 10)], ['c', old(withBooks, 30)], ['d', old(quiet, 10)]])
     const result = calls(apps, latest, TODAY)
     expect(result.stale.map((group) => group.app.id)).toEqual(['a', 'c'])
     expect(staleBrief(result.stale)).toBe('Полка (14.09), Пруд (25.08)')
