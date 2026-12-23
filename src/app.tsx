@@ -4,6 +4,8 @@ import { db, sync } from './app/core.ts'
 import type { Sync } from './shared/core/sync.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout } from './shared/ui/Layout.tsx'
+import { ASK_PATH } from './ask/span.ts'
+import { Ask } from './screens/Ask.tsx'
 import { Family } from './screens/Family.tsx'
 import { Help } from './screens/Help.tsx'
 import { Settings } from './screens/Settings.tsx'
@@ -47,6 +49,7 @@ export function App() {
               <Route path="family" element={<Family />} />
               <Route path="settings" element={<Settings />} />
               <Route path="help" element={<Help />} />
+              <Route path={ASK_PATH} element={<Ask />} />
               {/* Незнакомый адрес — на главный, а не в пустоту. */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
