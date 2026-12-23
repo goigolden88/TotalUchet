@@ -26,6 +26,9 @@ const SESSIONS: Session[] = [
   { id: 's2', updatedAt: '2026-09-27T08:00:00.000Z', date: '2026-09-26', bookId: 'b', minutes: 90 },
 ]
 
+/** Понедельник, срез воскресенья: неделя закончилась, а её вечер в срез не вошёл (Р-39). */
+const SUNDAY = 'закончилась, посчитано только по 27.09 — открой приложение с сетью'
+
 /** Срез, посчитанный в воскресенье: его «идущая неделя» — наша прошлая. */
 function summaryOn(day: string, books: { addedOn: string | null }[] = []): Summary {
   const data = {
@@ -54,7 +57,9 @@ describe('сообщение бота — то же, что «Сводка» (Р
     expect(html).toContain('<b>Мой учёт</b>\nПрошлая неделя · ')
     expect(html).toContain('<b>Зовут</b>: Полка')
     expect(html).toContain('Книги без даты · <b>1</b> · за 27.09 — <a href="https://example.org/shelf/#/books">открыть</a>')
-    expect(html).toContain('<b>Полка</b>\nпосчитано 27.09 · по записям по 27.09\nидёт, по 27.09\n<blockquote expandable>Чтение — 1 ч 55 мин\n<i>по 2 сеансам</i></blockquote>')
+    expect(html).toContain(
+      `<b>Полка</b>\nпосчитано 27.09 · по записям по 27.09\n${SUNDAY}\n<blockquote expandable>Чтение — 1 ч 55 мин\n<i>по 2 сеансам</i></blockquote>`,
+    )
     expect(html.endsWith('<a href="https://example.org/meta/">Открыть «Мой учёт»</a>')).toBe(true)
   })
 
@@ -123,7 +128,7 @@ describe('списки названий — снаружи цитаты (Я-43, 
   it('сразу под шапкой приложения, до цитаты; пустой список — подпись и основание', () => {
     const html = text([{ app: SHELF, kind: 'read', summary: withLists('2026-09-27') }])
     expect(html).toContain(
-      '<b>Полка</b>\nпосчитано 27.09 · по записям по 27.09\nидёт, по 27.09\n' +
+      `<b>Полка</b>\nпосчитано 27.09 · по записям по 27.09\n${SUNDAY}\n` +
         '<b>Читаю</b>: Яблоко, Борода\n<i>2 книги со статусом «читаю»</i>\n' +
         '<b>Что почитать</b>\n<i>в «прочитать» пусто</i>\n' +
         '<blockquote expandable>Чтение — 1 ч 55 мин',
@@ -146,7 +151,7 @@ describe('списки названий — снаружи цитаты (Я-43, 
 
   it('нет раздела — блок как прежде', () => {
     expect(text([{ app: SHELF, kind: 'read', summary: summaryOn('2026-09-27') }])).toContain(
-      '<b>Полка</b>\nпосчитано 27.09 · по записям по 27.09\nидёт, по 27.09\n<blockquote expandable>',
+      `<b>Полка</b>\nпосчитано 27.09 · по записям по 27.09\n${SUNDAY}\n<blockquote expandable>`,
     )
   })
 

@@ -10,8 +10,7 @@
 import { rowId } from '../app/bundles.ts'
 import type { App, Bundle, BundleRow } from '../app/model.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
-import type { SummaryPeriod } from '../shared/core/summary.ts'
-import { findPeriod, freshness } from './periods.ts'
+import { findPeriod, freshness, type ScreenPeriod } from './periods.ts'
 import { rowChoices, type RowChoice } from './rows.ts'
 import { formatValue, shortDate, type ValueText } from './values.ts'
 
@@ -32,7 +31,7 @@ export type BundleAppView = {
   app: App
   /** «посчитано ДД.ММ · по записям по ДД.ММ»; среза нет — пусто. */
   fresh: string
-  /** «идёт, по ДД.ММ» у идущего отрезка. */
+  /** Идёт отрезок или закончился недосчитанным (Р-39); досчитан — пусто. Место — сразу под свежестью. */
   going: string
   /** Строка над строками: состояние чтения, «не известно» отрезка — или пусто. */
   notes: { text: string; calm: boolean }[]
@@ -47,7 +46,7 @@ export function bundleView(
   bundle: Bundle,
   apps: readonly App[],
   states: ReadonlyMap<string, AppState>,
-  screen: SummaryPeriod,
+  screen: ScreenPeriod,
   archive: ArchiveLabels,
 ): BundleAppView[] {
   const views: BundleAppView[] = []
@@ -63,7 +62,7 @@ function appView(
   app: App,
   keys: readonly string[],
   state: AppState | undefined,
-  screen: SummaryPeriod,
+  screen: ScreenPeriod,
   archive: ReadonlyMap<string, string> | undefined,
 ): BundleAppView {
   const view: BundleAppView = { app, fresh: '', going: '', notes: [], rows: [] }

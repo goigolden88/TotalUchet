@@ -4,7 +4,7 @@ import type { App } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { formatDateLong, formatPeriod } from '../shared/core/dates.ts'
-import type { NameList, Summary as Slice, SummaryPeriod } from '../shared/core/summary.ts'
+import type { NameList, Summary as Slice } from '../shared/core/summary.ts'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
@@ -15,7 +15,7 @@ import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useTitle } from '../ui/useTitle.ts'
 import { calls } from '../view/attention.ts'
 import { appBlock } from '../view/block.ts'
-import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice } from '../view/periods.ts'
+import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice, type ScreenPeriod } from '../view/periods.ts'
 import { BundleBlock } from './Bundles.tsx'
 import { Head } from './Head.tsx'
 import { NoToken } from './NoToken.tsx'
@@ -144,7 +144,7 @@ export function Summary() {
 }
 
 /** Блок приложения: свежесть, состояние чтения, отрезок, строки и списки хозяина. */
-function AppBlock({ app, state, screen }: { app: App; state: AppState | undefined; screen: SummaryPeriod }) {
+function AppBlock({ app, state, screen }: { app: App; state: AppState | undefined; screen: ScreenPeriod }) {
   const summary = state?.seen?.summary
   const line = state ? stateLine(state) : ''
   const block = summary ? appBlock(summary, screen) : null

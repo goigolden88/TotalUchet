@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { buildSummary } from '../shared/core/summary.ts'
+import { buildSummary, type Summary } from '../shared/core/summary.ts'
 import { shelfSummary, type Session } from '../shared/testing/shelf.ts'
-import { CHOICES, DEFAULT_CHOICE, findPeriod, freshness, screenPeriod } from './periods.ts'
+import { CHOICES, DEFAULT_CHOICE, findPeriod, freshness, screenPeriod, type Choice } from './periods.ts'
 
 /** Выдуманный срез «Полки» ядра (Р-01): по сеансу чтения в каждой неделе. */
 const SESSIONS: Session[] = [
@@ -20,10 +20,60 @@ describe('отрезок экрана (Р-04)', () => {
     expect(DEFAULT_CHOICE).toBe('thisWeek')
     expect(CHOICES.map((item) => item.id)).toEqual(['thisWeek', 'lastWeek', 'lastMonth', 'thisMonth'])
     // 24.09.2026 — четверг.
-    expect(screenPeriod('thisWeek', '2026-09-24')).toEqual({ grain: 'week', from: '2026-09-21', to: '2026-09-27' })
-    expect(screenPeriod('lastWeek', '2026-09-24')).toEqual({ grain: 'week', from: '2026-09-14', to: '2026-09-20' })
-    expect(screenPeriod('lastMonth', '2026-09-24')).toEqual({ grain: 'month', from: '2026-08-01', to: '2026-08-31' })
-    expect(screenPeriod('thisMonth', '2026-09-24')).toEqual({ grain: 'month', from: '2026-09-01', to: '2026-09-30' })
+    const today = '2026-09-24'
+    expect(screenPeriod('thisWeek', today)).toEqual({ grain: 'week', from: '2026-09-21', to: '2026-09-27', today })
+    expect(screenPeriod('lastWeek', today)).toEqual({ grain: 'week', from: '2026-09-14', to: '2026-09-20', today })
+    expect(screenPeriod('lastMonth', today)).toEqual({ grain: 'month', from: '2026-08-01', to: '2026-08-31', today })
+    expect(screenPeriod('thisMonth', today)).toEqual({ grain: 'month', from: '2026-09-01', to: '2026-09-30', today })
+  })
+})
+
+describe('досчитан ли отрезок — строка под свежестью (Р-39)', () => {
+  /** Строка отрезка у среза, посчитанного в `day`, на экране дня `today`. */
+  function goingOf(day: string, choice: Choice, today: string, summary: Summary = summaryOn(day)): string {
+    const view = findPeriod(summary, screenPeriod(choice, today))
+    if (!view.found) throw new Error(view.text)
+    return view.going
+  }
+
+  /** Срез, у чьего прошлого месяца данные кончаются днём `through` — не догружены. */
+  function lastMonthThrough(day: string, through: string): Summary {
+    const summary = summaryOn(day)
+    return { ...summary, periods: summary.periods.map((period, index) => (index === 2 ? { ...period, through } : period)) }
+  }
+
+  // 21.12.2026 — понедельник, 16.12.2026 — среда прошлой недели.
+  it('срез среды, экран понедельника — неделя закончилась, а не «идёт»', () => {
+    expect(goingOf('2026-12-16', 'lastWeek', '2026-12-21')).toBe('закончилась, посчитано только по 16.12 — открой приложение с сетью')
+  })
+
+  it('срез воскресенья — тоже: вечер последнего дня в него не вошёл', () => {
+    expect(goingOf('2026-12-20', 'lastWeek', '2026-12-21')).toBe('закончилась, посчитано только по 20.12 — открой приложение с сетью')
+  })
+
+  it('срез понедельника — досчитана, строки нет', () => {
+    expect(goingOf('2026-12-21', 'lastWeek', '2026-12-21')).toBe('')
+  })
+
+  it('месяц — «закончился»; срез последнего дня — тоже, срез 1-го — строки нет', () => {
+    expect(goingOf('2026-11-20', 'lastMonth', '2026-12-01')).toBe('закончился, посчитано только по 20.11 — открой приложение с сетью')
+    expect(goingOf('2026-11-30', 'lastMonth', '2026-12-01')).toBe('закончился, посчитано только по 30.11 — открой приложение с сетью')
+    expect(goingOf('2026-12-01', 'lastMonth', '2026-12-01')).toBe('')
+  })
+
+  it('срез поздний, а данные короче месяца — «данные только по», без совета открыть', () => {
+    const late = lastMonthThrough('2026-12-16', '2026-11-15')
+    expect(goingOf('2026-12-16', 'lastMonth', '2026-12-21', late)).toBe('закончился, данные только по 15.11')
+  })
+
+  it('срез поздний, данные ровно по последний день — строки нет', () => {
+    const full = lastMonthThrough('2026-12-16', '2026-11-30')
+    expect(goingOf('2026-12-16', 'lastMonth', '2026-12-21', full)).toBe('')
+  })
+
+  it('неделя идёт, срез позавчерашний — «идёт, по», и в её последний день', () => {
+    expect(goingOf('2026-12-16', 'thisWeek', '2026-12-18')).toBe('идёт, по 16.12')
+    expect(goingOf('2026-12-18', 'thisWeek', '2026-12-20')).toBe('идёт, по 18.12')
   })
 })
 

@@ -2,14 +2,14 @@
  * Блок приложения на отрезке — одна сборка на «Сводку» и Телеграм-бота
  * (Р-04, Я-33, Р-26).
  *
- * Свежесть, «идёт, по» или «не известно», строки хозяина в его порядке —
+ * Свежесть, досчитан ли отрезок (Р-39) или «не известно», строки хозяина в его порядке —
  * каждая со значением словами и основанием; списки названий (Я-43, Р-31).
  * Ничего не считает (Я-15): раскладывает то, что отдал хозяин. Полоса строки
  * серии (Р-35) — длина в масштабе серии, не новое число: на экран не выводится.
  */
 
-import type { Metric, NameList, Summary, SummaryPeriod, Value } from '../shared/core/summary.ts'
-import { findPeriod, freshness } from './periods.ts'
+import type { Metric, NameList, Summary, Value } from '../shared/core/summary.ts'
+import { findPeriod, freshness, type ScreenPeriod } from './periods.ts'
 import { formatValue, type ValueText } from './values.ts'
 
 /**
@@ -35,11 +35,11 @@ export type BlockBody =
 export type Block = { freshness: string; body: BlockBody; lists: NameList[] }
 
 /** Блок среза на отрезке экрана: строки и списки — в порядке хозяина, без сортировки. */
-export function appBlock(summary: Summary, screen: SummaryPeriod): Block {
+export function appBlock(summary: Summary, screen: ScreenPeriod): Block {
   return { freshness: freshness(summary), body: blockBody(summary, screen), lists: summary.lists ?? [] }
 }
 
-function blockBody(summary: Summary, screen: SummaryPeriod): BlockBody {
+function blockBody(summary: Summary, screen: ScreenPeriod): BlockBody {
   const view = findPeriod(summary, screen)
   if (!view.found) return { kind: 'missing', text: view.text }
   const { metrics } = view.period

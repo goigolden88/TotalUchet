@@ -24,25 +24,44 @@ export type Choice = (typeof CHOICES)[number]['id']
 /** По умолчанию — идущая неделя (Р-04). */
 export const DEFAULT_CHOICE: Choice = 'thisWeek'
 
+/** Отрезок экрана и день, от которого он посчитан: по нему видно, идёт отрезок или закончился (Р-39). */
+export type ScreenPeriod = SummaryPeriod & { today: DateStr }
+
 /** Отрезок экрана на сегодня: те же четыре, что у среза, посчитанного сегодня. */
-export function screenPeriod(choice: Choice, today: DateStr): SummaryPeriod {
+export function screenPeriod(choice: Choice, today: DateStr): ScreenPeriod {
   const found = CHOICES.find((item) => item.id === choice) ?? CHOICES[0]
   const period = summaryPeriods(today)[found.index]
   if (!period) throw new Error(`Нет отрезка ${choice}`)
-  return period
+  return { ...period, today }
 }
 
-/** Что показать по отрезку одного среза. */
+/** Что показать по отрезку одного среза. `going` — `goingText`. */
 export type PeriodView =
   | { found: true; period: PeriodSummary; going: string }
   | { found: false; text: string }
 
 /**
- * Отрезок среза с теми же зерном и концами, что у отрезка экрана.
- * `going` — «идёт, по ДД.ММ» у идущего; у закончившегося — пусто, без
+ * Досчитан ли отрезок — строка под свежестью, одна на экран, связки и бота (Р-39).
+ *
+ * Сегодня внутри отрезка — «идёт, по ДД.ММ». Закончился, а срез посчитан
+ * не позже его последнего дня — «посчитано только по»: и срез последнего дня
+ * не видел его вечера. Посчитан позже, но данные кончаются раньше отрезка —
+ * «данные только по»: открыть приложение мало. Досчитан — пусто, без
  * «окончательно»: он не заморожен (Я-21).
  */
-export function findPeriod(summary: Summary, screen: SummaryPeriod): PeriodView {
+function goingText(summary: Summary, period: PeriodSummary, today: DateStr): string {
+  const { grain, to, through } = period
+  if (today <= to) return through === null ? '' : `идёт, по ${shortDate(through)}`
+  const ended = grain === 'week' ? 'закончилась' : 'закончился'
+  if (summary.computedOn <= to) {
+    return `${ended}, посчитано только по ${shortDate(through ?? summary.computedOn)} — открой приложение с сетью`
+  }
+  if (through !== null && through < to) return `${ended}, данные только по ${shortDate(through)}`
+  return ''
+}
+
+/** Отрезок среза с теми же зерном и концами, что у отрезка экрана. */
+export function findPeriod(summary: Summary, screen: ScreenPeriod): PeriodView {
   const period = summary.periods.find(
     (item) => item.grain === screen.grain && item.from === screen.from && item.to === screen.to,
   )
@@ -50,7 +69,7 @@ export function findPeriod(summary: Summary, screen: SummaryPeriod): PeriodView 
     const what = screen.grain === 'week' ? 'этой недели' : 'этого месяца'
     return { found: false, text: `не известно: срез посчитан ${shortDate(summary.computedOn)}, ${what} в нём нет` }
   }
-  return { found: true, period, going: period.through === null ? '' : `идёт, по ${shortDate(period.through)}` }
+  return { found: true, period, going: goingText(summary, period, screen.today) }
 }
 
 /** «посчитано ДД.ММ · по записям по ДД.ММ»; записей нет — так и сказано. */
