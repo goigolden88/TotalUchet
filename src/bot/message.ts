@@ -107,7 +107,7 @@ function callLines(head: string, items: readonly CallItem[]): string[] {
 
 /**
  * «Зовут» — как на экране: снаружи кто зовёт по свежим срезам и одной строкой
- * давние (Р-41), внутри пункты — сначала свежих, затем давних с днём расчёта.
+ * давние (Р-42), внутри пункты — сначала свежих, затем давних с днём расчёта.
  */
 function callsSection(reads: readonly AppRead[], today: DateStr): string | null {
   const latest = new Map<string, Summary>()

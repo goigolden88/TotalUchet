@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { App } from '../app/model.ts'
+import { askHref, spanLabel } from '../ask/span.ts'
 import { CHANGES } from '../changes.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { formatDateLong, formatPeriod } from '../shared/core/dates.ts'
@@ -28,7 +29,7 @@ import { FAMILY_TAB } from './tabs.ts'
  * полоса под ней, на её месте (Р-35).
  *
  * «Зовут» и блоки приложений сворачиваются; у свёрнутого — итог рядом
- * с заголовком. Пункты давних срезов — отдельно, в «Давно не проверялось» (Р-41).
+ * с заголовком. Пункты давних срезов — отдельно, в «Давно не проверялось» (Р-42).
  *
  * Чтение — общее с «Семьёй» (Р-13): сразу — последние увиденные срезы
  * из архива; затем каждое приложение читается само по себе, ошибка одного
@@ -80,6 +81,20 @@ export function Summary() {
             {reading > 0 ? 'Читаю…' : 'Обновить'}
           </button>
         </div>
+      )}
+
+      {token && apps && apps.length > 0 && (
+        <Fold id="summary:ask" title="Спросить ИИ">
+          <p className="muted">Записи приложений за период — одним файлом вместе с вопросом.</p>
+          <div className="row row--wrap">
+            <Link className="btn" to={askHref('year')}>
+              {spanLabel('year', day)}
+            </Link>
+            <Link className="btn" to={askHref('quarter')}>
+              За {spanLabel('quarter', day)}
+            </Link>
+          </div>
+        </Fold>
       )}
 
       {calling?.anySeen && (
@@ -141,7 +156,7 @@ export function Summary() {
   )
 }
 
-/** Пункты одного приложения — одним видом у свежего среза и у давнего (Р-41). */
+/** Пункты одного приложения — одним видом у свежего среза и у давнего (Р-42). */
 function CallItems({ items }: { items: readonly CallItem[] }) {
   return (
     <ul className="plain">

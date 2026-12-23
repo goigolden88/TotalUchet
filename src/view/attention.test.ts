@@ -63,7 +63,7 @@ describe('«Зовут» (Р-06)', () => {
   })
 })
 
-describe('свежие и давние срезы (Р-41)', () => {
+describe('свежие и давние срезы (Р-42)', () => {
   /** Срез, посчитанный за столько дней до сегодня. */
   const old = (summary: Summary, days: number): Summary => ({ ...summary, computedOn: addDays(TODAY, -days) })
 

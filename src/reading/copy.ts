@@ -106,7 +106,21 @@ export async function copyFamily({ apps, own, token, day, fetch = globalThis.fet
   return { format: COPY_FORMAT, takenOn: day, apps: copies }
 }
 
-async function copyApp({ name, dataRepo }: Pick<App, 'name' | 'dataRepo'>, token: string, fetch: typeof globalThis.fetch): Promise<AppCopy> {
+/** Не весь репозиторий, а нужное — для «Спросить ИИ» (Р-41). «Копия всей семьи» берёт всё. */
+export type CopyPick = {
+  /** Какие файлы качать; нет — все. */
+  wanted?: (path: string) => boolean
+  /** Уже скачанное по отпечатку файла: такой второй раз не качается, новый — дописывается сюда. */
+  texts?: Map<string, string>
+}
+
+/** Файлы одного репозитория данных или причина словами. Не кидает. */
+export async function copyApp(
+  { name, dataRepo }: Pick<App, 'name' | 'dataRepo'>,
+  token: string,
+  fetch: typeof globalThis.fetch,
+  { wanted, texts }: CopyPick = {},
+): Promise<AppCopy> {
   let repo: { owner: string; name: string }
   try {
     repo = parseRepo(dataRepo)
@@ -133,7 +147,12 @@ async function copyApp({ name, dataRepo }: Pick<App, 'name' | 'dataRepo'>, token
     const head = await client.head()
     if (head === null) return { name, dataRepo, commit: null, files: [] }
     const tree = await client.tree(head)
-    const files = await eachLimited(tree, async (entry: TreeEntry) => ({ path: entry.path, text: await client.blob(entry.sha) }))
+    const entries = wanted ? tree.filter((entry) => wanted(entry.path)) : tree
+    const files = await eachLimited(entries, async (entry: TreeEntry) => {
+      const text = texts?.get(entry.sha) ?? (await client.blob(entry.sha))
+      texts?.set(entry.sha, text)
+      return { path: entry.path, text }
+    })
     return { name, dataRepo, commit: head, files }
   } catch (error) {
     return failed(error, false)
