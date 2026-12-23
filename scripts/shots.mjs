@@ -75,6 +75,7 @@ const KNOWN = [
 const TOKEN = 'fake-family-token'
 const SHELF = 'someone/shelf-data'
 const POND = 'someone/pond-data'
+const MEADOW = 'someone/meadow-data'
 
 /** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой. */
 function shelfFiles() {
@@ -119,13 +120,27 @@ function pondFiles() {
   return files('pond', { periods, attention: [] }, {})
 }
 
+/**
+ * «Луг»: не открывали с прошлой недели, а данные прошлого месяца кончаются
+ * на середине — закончившиеся отрезки не досчитаны, каждый по-своему (Р-39).
+ */
+function meadowFiles() {
+  const day = addDays(DAY, -7)
+  const periods = summaryPeriods(day).map((period) => ({
+    ...period,
+    through: period.to >= day ? day : period.grain === 'month' ? `${monthOf(period.from)}-15` : null,
+    metrics: [{ key: 'meadow.walks', label: 'Прогулки по лугу', value: { n: 3, unit: 'count' }, basis: 'по записям прогулок' }],
+  }))
+  return files('meadow', { periods, attention: [] }, {}, day)
+}
+
 /** Файлы репозитория данных: срез и `meta.json`. */
-function files(app, body, data) {
-  const file = summaryFile(buildSummary(body, data, DAY))
+function files(app, body, data, day = DAY) {
+  const file = summaryFile(buildSummary(body, data, day))
   return { files: { [file.path]: file.content, 'meta.json': `{"app":"${app}","schemaVersion":1}\n` } }
 }
 
-const github = fakeGitHub({ [SHELF]: shelfFiles(), [POND]: pondFiles() })
+const github = fakeGitHub({ [SHELF]: shelfFiles(), [POND]: pondFiles(), [MEADOW]: meadowFiles() })
 
 // ─── Экраны ────────────────────────────────────────────────────────────────
 
@@ -136,10 +151,14 @@ const SUMMARY_READY = `document.querySelector('.refresh button')?.disabled === f
 /** Выбрать отрезок на «Сводке» — подпись из кода экрана. */
 const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) => choice.id === id).label)}).click();`
 
+/** На странице есть эти слова. */
+const says = (words) => `document.querySelector('#root').innerText.includes(${JSON.stringify(words)})`
+
 /**
  * Экраны по порядку. `ready` — признак, что экран открылся; `then` — что
  * нажать после; `opened` — признак, что нажатое сработало. Без `apps` —
- * до того, как приложения добавлены.
+ * до того, как приложения добавлены. `stale` — ещё и с «Лугом», давно
+ * не открытым: такие экраны — последними, остальные его не видят.
  */
 const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -156,6 +175,8 @@ const SCREENS = [
   },
   { name: 'settings', hash: '/settings', apps: true, ready: `byText('h1', 'Настройки') && document.querySelector('.fold__btn')` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
+  { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('посчитано только по') },
+  { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('данные только по') },
 ]
 
 const wanted = process.argv[2] ?? ''
@@ -466,26 +487,27 @@ async function show(screen) {
   await foldBack()
 }
 
-/** Два приложения — формой «Семьи», выдуманный токен — в «Синхронизации». */
-async function addData() {
+/** Приложение — формой «Семьи». */
+async function addApp(name, repo, site) {
   await act(`location.hash = '/family';`)
   const add = `byText('button', 'Добавить приложение')`
-  for (const [name, repo, site] of [
-    ['Полка', SHELF, 'https://example.org/shelf/'],
-    ['Пруд', POND, 'https://example.org/pond/'],
-  ]) {
-    await waitFor(add)
-    await act(`${add}.click();`)
-    await waitFor(`document.querySelector('input[name=name]')`)
-    await act(`
-      set(document.querySelector('input[name=name]'), ${JSON.stringify(name)});
-      set(document.querySelector('input[name=dataRepo]'), ${JSON.stringify(repo)});
-      set(document.querySelector('input[name=site]'), ${JSON.stringify(site)});
-    `)
-    await sleep(100)
-    await act(`byText('button', 'Сохранить').click();`)
-    await waitFor(`!document.querySelector('input[name=name]')`)
-  }
+  await waitFor(add)
+  await act(`${add}.click();`)
+  await waitFor(`document.querySelector('input[name=name]')`)
+  await act(`
+    set(document.querySelector('input[name=name]'), ${JSON.stringify(name)});
+    set(document.querySelector('input[name=dataRepo]'), ${JSON.stringify(repo)});
+    set(document.querySelector('input[name=site]'), ${JSON.stringify(site)});
+  `)
+  await sleep(100)
+  await act(`byText('button', 'Сохранить').click();`)
+  await waitFor(`!document.querySelector('input[name=name]')`)
+}
+
+/** Два приложения и выдуманный токен — в «Синхронизации». */
+async function addData() {
+  await addApp('Полка', SHELF, 'https://example.org/shelf/')
+  await addApp('Пруд', POND, 'https://example.org/pond/')
 
   const token = `document.querySelector('input[type=password]')`
   await act(`location.hash = '/settings';`)
@@ -531,7 +553,11 @@ async function takeAll() {
   const rest = chosen.filter((each) => each.apps)
   if (rest.length === 0) return
   await addData()
-  for (const screen of rest) await show(screen)
+  for (const screen of rest.filter((each) => !each.stale)) await show(screen)
+  const stale = rest.filter((each) => each.stale)
+  if (stale.length === 0) return
+  await addApp('Луг', MEADOW, 'https://example.org/meadow/')
+  for (const screen of stale) await show(screen)
 }
 
 // ─── Запуск ────────────────────────────────────────────────────────────────
