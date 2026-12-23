@@ -331,7 +331,8 @@ export function packLine({ total, months, undated }: AskPack): string {
     total === 0
       ? 'за этот период записей нет'
       : `${number(total)} ${plural(total, ['запись', 'записи', 'записей'])}: ` +
-        months.map(({ month, count }) => `${MONTHS_SHORT[Number(month.slice(5, 7)) - 1] ?? month} ${number(count)}`).join(' · ')
+        // Пробел неразрывный: месяц и его число не расходятся по строкам.
+        months.map(({ month, count }) => `${MONTHS_SHORT[Number(month.slice(5, 7)) - 1] ?? month} ${number(count)}`).join(' · ')
   return undated === 0 ? said : `${said}; ещё ${number(undated)} без даты: в файл не вошли`
 }
 

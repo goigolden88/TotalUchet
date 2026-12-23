@@ -32,6 +32,9 @@ import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 // Список для бота разбирается той же функцией, что у самого бота (Р-28).
 import { LIST_FILE, parseBotList } from '../src/bot/list.ts'
 import { copyFileName, OWN_NOT_SET } from '../src/reading/copy.ts'
+import { askHref, askYear, spanLabel } from '../src/ask/span.ts'
+import { config } from '../src/app/config.ts'
+import { askFileName } from '../src/shared/core/ask.ts'
 import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
@@ -267,6 +270,7 @@ const SHELF = 'someone/shelf-data'
 const BED = 'someone/bed-data'
 const TYPO = 'someone/typo-data'
 const POND = 'someone/pond-data'
+const WALLET = 'someone/wallet-data'
 
 const DAY = today()
 
@@ -337,10 +341,34 @@ const POND_MONEY = [
 /** Репозиторий «Пруда» — файлы меняются по ходу прогона. */
 const pond = { files: pondFile(true) }
 
+/**
+ * Записи для «Спросить ИИ» (Р-41) — выдуманные, в год «Моего года»: сеансы
+ * «Полки» ссылаются на книгу её `id`, операция «Кошелька» — с деньгами.
+ */
+const ASK_YEAR = askYear(DAY)
+const BOOK_ID = 'book-apple-01'
+const recordsFile = (...records) => JSON.stringify(records.map((each) => ({ updatedAt: `${DAY}T08:00:00.000Z`, ...each })))
+const SHELF_RECORDS = {
+  'books/undated.json': recordsFile({ id: BOOK_ID, title: 'Яблоко', addedOn: null }),
+  [`sessions/${ASK_YEAR}-03.json`]: recordsFile({ id: 'r1', date: `${ASK_YEAR}-03-05`, bookId: BOOK_ID, minutes: 25 }),
+  [`sessions/${ASK_YEAR}-05.json`]: recordsFile(
+    { id: 'r2', date: `${ASK_YEAR}-05-07`, bookId: BOOK_ID, minutes: 40 },
+    { id: 'r3', date: `${ASK_YEAR}-05-08`, bookId: BOOK_ID, minutes: 15 },
+  ),
+}
+const WALLET_FILES = {
+  'meta.json': '{"app":"zloty","schemaVersion":1}\n',
+  [`operations/${ASK_YEAR}-04.json`]: recordsFile({ id: 'o1', date: `${ASK_YEAR}-04-02`, amount: 12300, note: 'выдуманная трата' }),
+}
+
+/** «Полка» — записи появляются в ней только к шагу «Спросить ИИ»: «Копия всей семьи» считает файлы. */
+const shelf = { files: { [FILE.path]: FILE.content, 'meta.json': '{"app":"polka","schemaVersion":1}\n' } }
+
 const github = fakeGitHub({
-  [SHELF]: { files: { [FILE.path]: FILE.content, 'meta.json': '{"app":"polka","schemaVersion":1}\n' } },
+  [SHELF]: shelf,
   [BED]: { files: { 'meta.json': '{"app":"bed","schemaVersion":1}\n' } },
   [POND]: pond,
+  [WALLET]: { files: WALLET_FILES },
 })
 
 /** Нет связи с GitHub — запросы обрываются, как без сети. */
@@ -486,6 +514,86 @@ async function familyCopy() {
   )
   await act(`byText('button', 'Копия всей семьи').click();`)
   await sleep(200)
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
+}
+
+/**
+ * «Спросить ИИ» (Р-41): со «Сводки» на «Мой ГГГГ», записи «Полки» в тексте
+ * с названием книги вместо `id`; деньги сняты и не качаются, пока не включены;
+ * выбор помнится; без связи — причина, а не вечное «Читаю».
+ */
+async function askAi() {
+  const year = spanLabel('year', DAY)
+  const give = `[...document.querySelectorAll('.ask .btn')].find((el) => ['Поделиться файлом', 'Сохранить файл'].includes(el.textContent))`
+  const ready = `${give} && !${give}.disabled`
+  const inside = () => act(`return fold('Что войдёт')?.innerText ?? '';`)
+  const text = () => run(`document.querySelector('.ask pre.prompt')?.textContent ?? ''`)
+  const chip = async (name) => {
+    await act(`byText('button.chip', ${JSON.stringify(name)}).click();`)
+    await sleep(300)
+    await waitFor(`!document.querySelector('.ask').innerText.includes('Читаю:')`)
+  }
+  const blobs = (repo) => github.paths.filter((path) => path.startsWith(`${repo}/git/blobs/`))
+
+  shelf.files = { ...shelf.files, ...SHELF_RECORDS }
+  await go('/family')
+  await addApp('Кошелёк', WALLET, 'https://example.org/wallet/')
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
+  check('«Сводка»: «Спросить ИИ» — «Мой ГГГГ» и «За 90 дней»', has(await act(`return fold('Спросить ИИ')?.innerText ?? '';`), `За ${spanLabel('quarter', DAY)}`))
+  await act(`byText('a', ${JSON.stringify(year)}).click();`)
+  await sleep(500)
+  check('«Мой ГГГГ» — на экран «Спросить ИИ»', (await run('location.hash')) === `#${askHref('year')}`, String(await run('location.hash')))
+
+  // Экран по ссылке: срезы ещё не читались, чьи записи — видно только из `meta.json`.
+  github.paths.length = 0
+  await send('Page.reload')
+  await sleep(1500)
+  check('«Спросить ИИ»: собралось само, кнопка активна', await waitFor(ready), line(await screen(), 'Читаю'))
+  const lines = await inside()
+  check('«Что войдёт»: у «Полки» — записи по месяцам', has(lines, 'Полка — 3 записи: мар 1 · апр 0 · май 2'), line(lines, 'Полка'))
+  check('«Что войдёт»: пустое приложение и причина у непрочитанного', has(lines, 'Грядка — за этот период записей нет') && has(lines, 'Опечатка в имени — не прочитано: токен не видит репозиторий'), line(lines, 'не прочитано'))
+  check('«Спросить ИИ»: приложение с деньгами снято и сказано почему', has(await screen(), '«Кошелёк» снято: внутри деньги') && !has(lines, 'Кошелёк'))
+  check('«Спросить ИИ»: у снятого скачан только meta.json', blobs(WALLET).length === 1, `файлов: ${blobs(WALLET).length}`)
+  check('«Спросить ИИ»: выбран «Итог года»', (await act(`return byText('button.chip', 'Итог года')?.getAttribute('aria-checked');`)) === 'true')
+
+  await act(`byText('button', 'Показать текст').click();`)
+  await sleep(300)
+  const year1 = await text()
+  check('текст: название книги вместо id', year1.includes('Яблоко') && !year1.includes(BOOK_ID), year1.length ? `знаков: ${year1.length}` : 'текста нет')
+  check('текст: ни токена, ни имён репозиториев, ни среза', year1 !== '' && ![TOKEN, SHELF, TYPO, '"periods"'].some((secret) => year1.includes(secret)))
+
+  if ((await run(`${give}.textContent`)) === 'Сохранить файл') {
+    await run(`${give}.click()`)
+    await sleep(1000)
+    const file = join(profile, askFileName(config.dbName, DAY))
+    check('«Сохранить файл»: файл — тот же текст, что на экране', existsSync(file) && readFileSync(file, 'utf8') === year1, askFileName(config.dbName, DAY))
+  }
+
+  await chip(spanLabel('quarter', DAY))
+  await chip(year)
+  check('смена периода: скачанный файл второй раз не качается', new Set(blobs(SHELF)).size === blobs(SHELF).length, `запросов: ${blobs(SHELF).length}`)
+  check('смена периода туда и обратно — тот же текст', (await text()) === year1)
+
+  await chip('Кошелёк')
+  const rich = await text()
+  check('включил деньги — они в тексте, с подсказкой о единицах', rich.includes('выдуманная трата') && rich.includes('Единицы: суммы — целые'))
+  await chip('Полка')
+  const poor = await text()
+  check('снял «Полку» — её записей в тексте нет', poor.includes('выдуманная трата') && !poor.includes('Яблоко') && poor.includes('Полка — снято'))
+
+  // Выбор помнит устройство; без связи — причина у каждого.
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
+  githubDown = true
+  await go(askHref('year'))
+  await waitFor(`document.querySelector('.ask')?.innerText.includes('нет связи')`)
+  await sleep(500)
+  const down = await screen()
+  check('без связи: причина, а не вечное «Читаю»; кнопка неактивна', has(down, 'Кошелёк — не прочитано: нет связи') && !has(down, 'Читаю') && (await run(`${give}.disabled`)) === true, line(down, 'не прочитано'))
+  check('выбор приложений помнится: «Полка» снята', !has(await inside(), 'Полка'))
+  githubDown = false
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
 }
@@ -756,6 +864,7 @@ async function scenario(profile) {
   await bundles()
   await botList()
   await familyCopy()
+  await askAi()
 
   // Без связи с GitHub — последний увиденный с датой прочтения.
   githubDown = true

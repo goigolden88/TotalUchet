@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
+import { askHref } from '../src/ask/span.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
@@ -90,7 +91,15 @@ function shelfFiles() {
     { key: 'shelf.reading', label: 'Читаю', names: ['Яблоко', 'Борода'], link: '/reading', basis: 'две книги со статусом «читаю»' },
     { key: 'shelf.next', label: 'Что почитать', names: [], link: '/next', basis: 'в «прочитать» пусто' },
   ]
-  return files('polka', { ...shelfSummary({ sessions, books }, DAY), lists }, { sessions, books })
+  const slice = files('polka', { ...shelfSummary({ sessions, books }, DAY), lists }, { sessions, books })
+  // Записи — для «Спросить ИИ» (Р-41): срез их не касается.
+  const months = [`${DAY.slice(0, 4)}-08`, addMonths(monthOf(DAY), -1), monthOf(DAY)]
+  const read = months.map((month, index) => [
+    `sessions/${month}.json`,
+    JSON.stringify([1, 2, 3].slice(index).map((day) => ({ ...session(`${month}-${day}`, `${month}-0${day}`, 20 + day), bookId: 'book-1' }))),
+  ])
+  const shelf = JSON.stringify([{ ...books[0], id: 'book-1', title: 'Выдуманная книга с длинным названием' }])
+  return { files: { ...slice.files, 'books/undated.json': shelf, ...Object.fromEntries(read) } }
 }
 
 /** «Пруд»: счёт, минуты по группам и траты одной валюты — строки с полосами (Р-35, Р-38). */
@@ -117,7 +126,8 @@ function pondFiles() {
       ],
     }
   })
-  return files('pond', { periods, attention: [] }, {})
+  // `app` — приложения с деньгами: «Спросить ИИ» его само не выбирает (Р-41).
+  return files('zloty', { periods, attention: [] }, {})
 }
 
 /**
@@ -174,6 +184,7 @@ const SCREENS = [
     opened: `document.querySelector('input[name=dataRepo]')`,
   },
   { name: 'settings', hash: '/settings', apps: true, ready: `byText('h1', 'Настройки') && document.querySelector('.fold__btn')` },
+  { name: 'ask', hash: askHref('year'), apps: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('снято: внутри деньги')}` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
   { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('посчитано только по') },
   { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('данные только по') },
@@ -381,6 +392,11 @@ function measure(width) {
     if (box.width > 0 && beyond > 0.5) {
       if (!outside.has(el.parentElement)) found.push({ what: 'за краем окна', element: name(el), over: Math.ceil(beyond) })
       outside.add(el)
+    }
+
+    // «Спросить ИИ»: кнопки и чипы — под палец, не ниже 44 px.
+    if (box.height < 44 && el.matches('.ask .btn, .ask .chip')) {
+      found.push({ what: 'ниже 44 px', element: name(el), over: Math.ceil(44 - box.height) })
     }
 
     // Кнопки, чипы и подписи — всё, у чего есть свой текст. У строчного

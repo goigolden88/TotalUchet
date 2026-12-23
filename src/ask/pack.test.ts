@@ -211,7 +211,7 @@ describe('счёт по месяцам', () => {
       { month: '2026-04', count: 2 },
     ])
     expect(result.months.reduce((sum, { count: n }) => sum + n, 0)).toBe(result.total)
-    expect(packLine(result)).toBe('4 записи: янв 1 · фев 1 · мар 0 · апр 2')
+    expect(packLine(result)).toBe('4 записи: янв 1 · фев 1 · мар 0 · апр 2')
   })
 
   it('тысячи — с пробелом; записей нет — словами', () => {
@@ -266,7 +266,7 @@ describe('весь текст', () => {
     expect(text.startsWith('Что изменилось?\n')).toBe(true)
     expect(text).toContain('Период: 1 января – 31 декабря 2026.')
     expect(text).toContain('Выгружено: 31.12.2026.')
-    expect(text).toContain('- Пруд — 1 запись: май 1\n- Грядка — за этот период записей нет\n- Опечатка — не прочитано')
+    expect(text).toContain('- Пруд — 1 запись: май 1\n- Грядка — за этот период записей нет\n- Опечатка — не прочитано')
     expect(text).toContain('- Луг — снято')
     expect(text).toContain('«не записано», а не «не было»')
   })
