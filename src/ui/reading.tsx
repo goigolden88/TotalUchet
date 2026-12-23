@@ -5,8 +5,8 @@
  * их только показывают: иначе состояние пропадало бы при переходе между
  * вкладками, и два экрана держали бы два разных итога.
  *
- * Сам провайдер не читает. Читает экран при открытии — `useReadOnOpen` (Р-05):
- * в фоне — нет. Сразу — последние увиденные срезы из архива: без сети это
+ * Сам провайдер не читает. Читает экран — `useReadOnOpen`: при открытии (Р-05)
+ * и при возвращении в приложение, если пора (Р-40); в фоне — нет. Сразу — последние увиденные срезы из архива: без сети это
  * всё, что есть. Каждое приложение читается само по себе, ошибка одного
  * не трогает остальных.
  *
@@ -18,12 +18,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { config } from '../app/config.ts'
 import type { App } from '../app/model.ts'
+import { isCutOff, isDue, isNewDay, type LastRead } from '../reading/again.ts'
 import { brief, refreshApp, stored, type AppState } from '../reading/refresh.ts'
 import { shareRepos } from '../reading/repos.ts'
 import { lastSeenAll } from '../reading/seen.ts'
 import { family } from '../shared/core/db.ts'
+import { useToday } from '../shared/ui/useToday.ts'
 import { useApps } from './useApps.ts'
-import { reloadToken, useToken } from './useToken.ts'
+import { currentToken, reloadToken, useToken } from './useToken.ts'
 
 export type Reading = {
   /** Приложения в порядке человека; `null` — ещё читаются из базы. */
@@ -36,6 +38,11 @@ export type Reading = {
   reading: number
   /** Прочитать все заново. Без токена или приложений — ничего. */
   refresh: () => void
+  /**
+   * Прочитать заново, если пора (Р-40): `return` — человек вернулся
+   * в приложение, `day` — на открытом экране сменился день.
+   */
+  reread: (why: 'return' | 'day') => void
   /** Имена репозиториев в общей базе устройства по `dbName`; `undefined` — ещё читаются. */
   repos: Readonly<Record<string, string>> | undefined
   /** Записать имя в общую базу — действие человека, занятое переписывается (Я-37). */
@@ -53,6 +60,8 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   const [repos, setRepos] = useState<Readonly<Record<string, string>> | undefined>(undefined)
   // Итоги прежнего прохода — другого токена или списка — не показываются.
   const pass = useRef(0)
+  // Последний проход и его токен — по нему решается, пора ли читать снова (Р-40).
+  const last = useRef<(LastRead & { token: string }) | null>(null)
 
   // Общая база не открылась — прежнее остаётся: строки сверки просто нет.
   const reloadRepos = useCallback(async () => {
@@ -99,6 +108,9 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     if (!token || !apps || apps.length === 0) return
     const current = ++pass.current
     setReading(apps.length)
+    const mine = { at: Date.now(), running: true, cutOff: false, token }
+    last.current = mine
+    const statuses: AppState['status'][] = []
     // Соседнее приложение могло вписать своё имя, пока нас не было.
     void reloadRepos()
     const dbNames = new Map<string, string | null>()
@@ -111,6 +123,11 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
           const known = state.dbName === undefined ? before.get(app.id)?.dbName : state.dbName
           return new Map(before).set(app.id, { ...state, dbName: known })
         })
+        statuses.push(state.status)
+        if (statuses.length === apps.length) {
+          mine.running = false
+          mine.cutOff = isCutOff(statuses)
+        }
         setReading((left) => left - 1)
       }),
     )
@@ -126,8 +143,18 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     // Список сравнивается по appsKey: новый массив с теми же репозиториями — не повод читать заново.
   }, [token, appsKey])
 
+  const reread = useCallback(
+    (why: 'return' | 'day') => {
+      // Токен сменился — чтение начнёт он сам, вместе с новым `refresh`: второго прохода не нужно.
+      if (last.current?.token !== currentToken()) return
+      const due = why === 'day' ? isNewDay : isDue
+      if (due(last.current, Date.now())) refresh()
+    },
+    [refresh],
+  )
+
   return (
-    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, repos, writeRepo }}>
+    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, reread, repos, writeRepo }}>
       {children}
     </ReadingContext.Provider>
   )
@@ -154,12 +181,53 @@ export function foldSummary(state: AppState | undefined): ReactNode {
  * список — тоже повод: `refresh` меняется вместе с ними. Токен «семья»
  * перечитывается при открытии: его могли заменить или забыть в соседнем
  * приложении (Р-33).
+ *
+ * Возвращение в приложение — тоже открытие (Р-40): сменился день, прошёл час
+ * или прошлое чтение оборвала связь. Слушается только `visibilitychange`:
+ * `focus` приходит следом за ним, а сам по себе — у окна, которое и так видно.
+ * Экран открыт в полночь — читает смена дня.
  */
 export function useReadOnOpen(): Reading {
   const reading = useReading()
+  const { refresh, reread } = reading
+  const day = useToday()
+  const busy = reading.reading > 0
+
   useEffect(() => {
     void reloadToken()
   }, [])
-  useEffect(reading.refresh, [reading.refresh])
+  useEffect(refresh, [refresh])
+
+  useEffect(() => {
+    let alive = true
+    const onVisibility = () => rereadVisible(reread, 'return', () => alive)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      alive = false
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [reread])
+
+  // `busy` — чтобы полночь, заставшая чтение, не пропала: день сверяется и когда оно кончилось.
+  useEffect(() => {
+    if (busy) return
+    let alive = true
+    rereadVisible(reread, 'day', () => alive)
+    return () => {
+      alive = false
+    }
+  }, [day, busy, reread])
+
   return reading
+}
+
+/**
+ * Спросить, пора ли, — только у видимого экрана и после токена: сменённый
+ * в соседнем приложении запускает чтение сам, и старым читать уже незачем.
+ */
+function rereadVisible(reread: Reading['reread'], why: 'return' | 'day', alive: () => boolean): void {
+  if (document.visibilityState !== 'visible') return
+  void reloadToken().then(() => {
+    if (alive() && document.visibilityState === 'visible') reread(why)
+  })
 }
