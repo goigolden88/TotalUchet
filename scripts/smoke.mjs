@@ -756,6 +756,7 @@ async function scenario(profile) {
   await bundles()
   await botList()
   await familyCopy()
+  await comingBack()
 
   // Без связи с GitHub — последний увиденный с датой прочтения.
   githubDown = true
@@ -765,6 +766,16 @@ async function scenario(profile) {
   const cut = await screen()
   check('без связи — «прочитан …, сейчас нет связи» и срез на месте', has(cut, 'сейчас нет связи') && has(cut, 'Чтение'), line(cut, 'нет связи'))
   githubDown = false
+
+  // Прошлое чтение оборвала связь — следующий возврат читает, не дожидаясь часа (Р-40).
+  const beforeReturn = github.paths.length
+  await comeBack()
+  const healed = await screen()
+  check(
+    'связь вернулась — возвращение перечитало само, часа не прошло',
+    github.paths.length > beforeReturn && !has(healed, 'сейчас нет связи'),
+    `запросов: ${github.paths.length - beforeReturn}`,
+  )
   await send('Fetch.disable')
 
   // ── Без сети — из кеша работника. Последним: дальше сети нет.
@@ -779,6 +790,107 @@ async function scenario(profile) {
     `работник ${controlled ? 'управляет' : 'не управляет'} страницей`,
   )
   await offline(false)
+}
+
+/** Часы страницы — на столько мс вперёд от настоящих; ноль — как есть. */
+async function shiftClock(ms) {
+  await run(`(() => {
+    const Real = (window.__RealDate ??= Date);
+    const shift = ${ms};
+    window.Date = shift === 0 ? Real : new Proxy(Real, {
+      construct: (target, args, self) => Reflect.construct(target, args.length === 0 ? [Real.now() + shift] : args, self),
+      get: (target, key) => (key === 'now' ? () => Real.now() + shift : Reflect.get(target, key)),
+    });
+  })()`)
+}
+
+/** Приложение вернулось из фона: оба события браузера подряд. Ждёт, пока чтение, если оно началось, кончится. */
+async function comeBack() {
+  await run(`document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus'));`)
+  await sleep(700)
+  await waitFor(`![...document.querySelectorAll('button')].some((el) => el.textContent === 'Читаю…')`)
+}
+
+/**
+ * Возвращение в приложение (Р-40): перечитывает срезы, если прошёл час или
+ * сменился день; иначе, на других экранах и в фоне — ни одного запроса.
+ * «Обновить» здесь нажимается один раз — узнать, сколько запросов в проходе.
+ */
+async function comingBack() {
+  const count = async (step) => {
+    const before = github.paths.length
+    await step()
+    return github.paths.length - before
+  }
+  const onePass = await count(async () => {
+    await act(`byText('button', 'Обновить').click();`)
+    await sleep(700)
+    await waitFor(`!document.querySelector('.refresh button').disabled`)
+  })
+
+  const soon = await count(comeBack)
+  check('возвращение сразу после чтения — ни одного запроса', soon === 0, `запросов: ${soon}`)
+
+  await act(`byText('button', 'Прошлый месяц').click(); byText('button', 'Полка').click(); window.scrollTo(0, 200);`)
+  await sleep(300)
+  const place = `[window.scrollY, document.querySelector('.switch__btn--on').textContent, document.querySelectorAll('.fold__btn[aria-expanded=false]').length].join(' · ')`
+  const placeBefore = await run(place)
+  const HOURS_2 = 2 * 60 * 60_000
+  await shiftClock(HOURS_2)
+
+  await run(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })`)
+  const hidden = await count(comeBack)
+  await run(`delete document.visibilityState`)
+  check('приложение в фоне — ни одного запроса, хоть час и прошёл', hidden === 0, `запросов: ${hidden}`)
+
+  const later = await count(comeBack)
+  check('вернулся через два часа — срезы перечитаны без «Обновить», одним проходом', later > 0 && later === onePass, `запросов: ${later}, в проходе ${onePass}`)
+  const placeAfter = await run(place)
+  check('после возвращения отрезок, свёрнутый блок и прокрутка на месте', placeAfter === placeBefore, `${placeBefore} → ${placeAfter}`)
+  await act(`byText('button', 'Эта неделя').click(); byText('button', 'Полка').click();`)
+  await sleep(300)
+
+  // Экран открыт в полночь: часы — за три секунды до неё; возврат заводит таймер дня заново.
+  const midnight = await run(`(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - __RealDate.now(); })()`)
+  await shiftClock(midnight - 3000)
+  await comeBack()
+  const overnight = await count(async () => {
+    await sleep(5000)
+    await waitFor(`!document.querySelector('.refresh button').disabled`)
+  })
+  check('экран открыт в полночь — смена дня перечитывает, одним проходом', overnight === onePass, `запросов: ${overnight}, в проходе ${onePass}`)
+
+  // Пока нас не было, токен заменили в соседнем приложении: читает он сам, второго прохода нет (Р-33).
+  await run(`new Promise((resolve, reject) => {
+    const open = indexedDB.open('family')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const base = open.result
+      const tx = base.transaction('token', 'readwrite')
+      tx.objectStore('token').put({ key: 'token', value: ${JSON.stringify(`${TOKEN}-2`)} })
+      tx.oncomplete = () => { base.close(); resolve(true) }
+      tx.onerror = () => reject(tx.error)
+    }
+  })`)
+  await shiftClock(midnight + HOURS_2)
+  const renewed = await count(comeBack)
+  check(
+    'вернулся через два часа, а токен сменился — один проход, новым токеном',
+    renewed === onePass && github.auth.slice(-renewed).every((value) => value.endsWith(`${TOKEN}-2`)),
+    `запросов: ${renewed}, в проходе ${onePass}`,
+  )
+
+  // На других экранах возвращение не читает.
+  for (const hash of ['/settings', '/help']) {
+    await go(hash)
+    await shiftClock(midnight + 2 * HOURS_2)
+    const other = await count(comeBack)
+    check(`возвращение на «${hash}» — ни одного запроса`, other === 0, `запросов: ${other}`)
+  }
+
+  await shiftClock(0)
+  await go('/')
+  await comeBack()
 }
 
 /**
