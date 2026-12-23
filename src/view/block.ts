@@ -59,10 +59,9 @@ function blockBody(summary: Summary, screen: ScreenPeriod): BlockBody {
 }
 
 /** Полоса строки: значение, делённое на наибольшее в серии; ноль и «не известно» — без полосы. */
-function barOf({ key, value }: Metric, scales: ReadonlyMap<string, number>): number | null {
-  const series = seriesOf(key)
-  const top = series === null ? undefined : scales.get(series)
-  const measure = measureOf(value)
+function barOf(metric: Metric, scales: ReadonlyMap<Metric, number>): number | null {
+  const top = scales.get(metric)
+  const measure = measureOf(metric.value)
   if (top === undefined || measure === null || measure.amount <= 0) return null
   return measure.amount / top
 }
@@ -79,38 +78,40 @@ function measureOf(value: Value): { amount: number; unit: string } | null {
 }
 
 /**
- * Серия ключа — всё до последней точки, если в ключе три части и больше
- * (Р-35). Ключ из двух частей — отдельный итог, вне серий.
+ * Масштаб строк — наибольшее значение в серии каждой (Р-35); строки вне серий
+ * в ответе нет. Серия — две строки с числом или деньгами и больше под одним
+ * началом ключа, в одной единице: деньги одной валюты — одна единица (Р-38).
+ *
+ * Начало — первые `parts` частей ключа, сперва самое короткое (Р-43): точка
+ * бывает и в названии группы, по последней точке их не отличить. Под началом
+ * разные единицы, разные валюты или деньги вместе с числом — его строки
+ * делятся началом на часть длиннее, и так до конца ключа. Строка, чей ключ —
+ * само начало, в серию не входит. Ноль единицу имеет: итог машины без штрафов
+ * не встаёт в серию со своими частями.
+ *
+ * Строки с порядком хозяина не связаны: могут стоять не подряд. Наибольшее
+ * не больше нуля — полос нет.
  */
-function seriesOf(key: string): string | null {
-  if (key.split('.').length < SERIES_KEY_PARTS) return null
-  return key.slice(0, key.lastIndexOf('.'))
-}
-
-/**
- * Серии строк и их масштаб — наибольшее значение (Р-35). Серия — две строки
- * с числом или деньгами и больше под одним началом ключа, в одной единице:
- * деньги одной валюты — одна единица (Р-38). Разные единицы, разные валюты
- * или деньги вместе с числом под одним началом — не серия. Строки с порядком
- * хозяина не связаны: могут стоять не подряд. Наибольшее не больше нуля —
- * полос нет.
- */
-function seriesScales(metrics: readonly Metric[]): Map<string, number> {
-  const groups = new Map<string, { unit: string; values: number[] } | null>()
-  for (const { key, value } of metrics) {
-    const series = seriesOf(key)
-    const measure = measureOf(value)
-    if (series === null || measure === null) continue
-    const group = groups.get(series)
-    if (group === undefined) groups.set(series, { unit: measure.unit, values: [measure.amount] })
-    else if (group !== null && group.unit === measure.unit) group.values.push(measure.amount)
-    else groups.set(series, null)
+function seriesScales(metrics: readonly Metric[], parts = SERIES_KEY_PARTS - 1): Map<Metric, number> {
+  const groups = new Map<string, { metric: Metric; amount: number; unit: string }[]>()
+  for (const metric of metrics) {
+    const key = metric.key.split('.')
+    const measure = measureOf(metric.value)
+    if (key.length <= parts || measure === null) continue
+    const start = key.slice(0, parts).join('.')
+    const group = groups.get(start) ?? []
+    group.push({ metric, ...measure })
+    groups.set(start, group)
   }
-  const scales = new Map<string, number>()
-  for (const [series, group] of groups) {
-    if (group === null || group.values.length < 2) continue
-    const top = Math.max(...group.values)
-    if (top > 0) scales.set(series, top)
+  const scales = new Map<Metric, number>()
+  for (const group of groups.values()) {
+    if (new Set(group.map((row) => row.unit)).size > 1) {
+      const longer = seriesScales(group.map((row) => row.metric), parts + 1)
+      for (const [metric, top] of longer) scales.set(metric, top)
+      continue
+    }
+    const top = Math.max(...group.map((row) => row.amount))
+    if (group.length > 1 && top > 0) for (const { metric } of group) scales.set(metric, top)
   }
   return scales
 }
