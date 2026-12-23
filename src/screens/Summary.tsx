@@ -14,7 +14,7 @@ import { useBase } from '../ui/useBase.ts'
 import { useArchiveLabels, useBundles } from '../ui/useBundles.ts'
 import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useTitle } from '../ui/useTitle.ts'
-import { calls } from '../view/attention.ts'
+import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem } from '../view/attention.ts'
 import { appBlock } from '../view/block.ts'
 import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice, type ScreenPeriod } from '../view/periods.ts'
 import { BundleBlock } from './Bundles.tsx'
@@ -29,7 +29,7 @@ import { FAMILY_TAB } from './tabs.ts'
  * полоса под ней, на её месте (Р-35).
  *
  * «Зовут» и блоки приложений сворачиваются; у свёрнутого — итог рядом
- * с заголовком.
+ * с заголовком. Пункты давних срезов — отдельно, в «Давно не проверялось» (Р-42).
  *
  * Чтение — общее с «Семьёй» (Р-13): сразу — последние увиденные срезы
  * из архива; затем каждое приложение читается само по себе, ошибка одного
@@ -53,7 +53,7 @@ export function Summary() {
     for (const [app, state] of states) if (state.seen) map.set(app, state.seen.summary)
     return map
   }, [states])
-  const calling = apps ? calls(apps, latest) : null
+  const calling = apps ? calls(apps, latest, day) : null
 
   return (
     <>
@@ -98,32 +98,30 @@ export function Summary() {
       )}
 
       {calling?.anySeen && (
-        <Fold id="summary:calls" title="Зовут" summary={calling.groups.length === 0 ? 'не зовут' : calling.groups.map((group) => group.app.name).join(', ')}>
+        <Fold id="summary:calls" title="Зовут" summary={callsBrief(calling)}>
           {calling.groups.length === 0 ? (
-            <p className="muted">Приложения сейчас не зовут.</p>
+            <p className="muted">{noCallsText(calling)}</p>
           ) : (
             calling.groups.map((group) => (
               <div key={group.app.id} className="calls__app">
                 <h3 className="unit__name">{group.app.name}</h3>
-                <ul className="plain">
-                  {group.items.map((item) => (
-                    <li key={item.key} className="call">
-                      <div className="call__head">
-                        <span>
-                          {item.label}
-                          {item.count && <strong> · {item.count}</strong>}
-                          <span className="muted"> · {item.day}</span>
-                        </span>
-                        <a href={item.href} target="_blank" rel="noopener">
-                          открыть
-                        </a>
-                      </div>
-                      <div className="basis">{item.basis}</div>
-                    </li>
-                  ))}
-                </ul>
+                <CallItems items={group.items} />
               </div>
             ))
+          )}
+          {calling.stale.length > 0 && (
+            <div className="calls__stale">
+              <Fold id="summary:calls:stale" title={STALE_TITLE} summary={staleBrief(calling.stale)} sub>
+                {calling.stale.map((group) => (
+                  <div key={group.app.id} className="calls__app">
+                    <h4 className="unit__name">
+                      {group.app.name} · посчитано {group.computedOn}
+                    </h4>
+                    {group.items.length > 0 ? <CallItems items={group.items} /> : <p className="muted">пунктов в том срезе нет</p>}
+                  </div>
+                ))}
+              </Fold>
+            </div>
           )}
         </Fold>
       )}
@@ -158,7 +156,30 @@ export function Summary() {
   )
 }
 
-/** Блок приложения: свежесть, состояние чтения, отрезок, строки и списки хозяина. */
+/** Пункты одного приложения — одним видом у свежего среза и у давнего (Р-42). */
+function CallItems({ items }: { items: readonly CallItem[] }) {
+  return (
+    <ul className="plain">
+      {items.map((item) => (
+        <li key={item.key} className="call">
+          <div className="call__head">
+            <span>
+              {item.label}
+              {item.count && <strong> · {item.count}</strong>}
+              <span className="muted"> · {item.day}</span>
+            </span>
+            <a href={item.href} target="_blank" rel="noopener">
+              открыть
+            </a>
+          </div>
+          <div className="basis">{item.basis}</div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Блок приложения: свежесть,состояние чтения, отрезок, строки и списки хозяина. */
 function AppBlock({ app, state, screen }: { app: App; state: AppState | undefined; screen: ScreenPeriod }) {
   const summary = state?.seen?.summary
   const line = state ? stateLine(state) : ''

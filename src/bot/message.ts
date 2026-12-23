@@ -17,7 +17,7 @@ import { ordered } from '../app/apps.ts'
 import type { App } from '../app/model.ts'
 import { daysBetween, formatPeriod, type DateStr } from '../shared/core/dates.ts'
 import type { NameList, Summary } from '../shared/core/summary.ts'
-import { calls } from '../view/attention.ts'
+import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem } from '../view/attention.ts'
 import { appBlock, type BlockRow } from '../view/block.ts'
 import { CHOICES, screenPeriod, type Choice } from '../view/periods.ts'
 import { shortDate } from '../view/values.ts'
@@ -87,34 +87,48 @@ function header(input: MessageInput, allBadToken: boolean): string {
     const left = daysBetween(input.today, input.tokenExpires)
     if (left >= 0 && left <= WARN_DAYS) {
       lines.push(
-        `Токен бота истекает ${shortDate(input.tokenExpires)} — выпусти новый вместе с токеном чтения приложения «${escapeHtml(input.title)}».`,
+        `Токен бота истекает ${shortDate(input.tokenExpires)} — выпусти новый и впиши в секрет ${READ_TOKEN_SECRET}.`,
       )
     }
   }
   return lines.join('\n')
 }
 
-/** «Зовут» — как на экране: снаружи кто зовёт, внутри пункты со ссылкой «открыть». */
-function callsSection(reads: readonly AppRead[]): string | null {
+/** Пункты приложения в цитате: его заголовок, подпись со ссылкой «открыть», основание. */
+function callLines(head: string, items: readonly CallItem[]): string[] {
+  const lines = [head]
+  for (const item of items) {
+    const count = item.count ? ` · <b>${escapeHtml(item.count)}</b>` : ''
+    lines.push(`${escapeHtml(item.label)}${count} · ${escapeHtml(item.day)} — ${link(item.href, 'открыть')}`)
+    lines.push(`<i>${escapeHtml(item.basis)}</i>`)
+  }
+  return lines
+}
+
+/**
+ * «Зовут» — как на экране: снаружи кто зовёт по свежим срезам и одной строкой
+ * давние (Р-42), внутри пункты — сначала свежих, затем давних с днём расчёта.
+ */
+function callsSection(reads: readonly AppRead[], today: DateStr): string | null {
   const latest = new Map<string, Summary>()
   for (const read of reads) if (read.kind === 'read') latest.set(read.app.id, read.summary)
   const calling = calls(
     reads.map((read) => read.app),
     latest,
+    today,
   )
   if (!calling.anySeen) return null
-  if (calling.groups.length === 0) return '<b>Зовут</b>\nПриложения сейчас не зовут.'
-  const lines: string[] = []
-  for (const group of calling.groups) {
-    lines.push(`<b>${escapeHtml(group.app.name)}</b>`)
-    for (const item of group.items) {
-      const count = item.count ? ` · <b>${escapeHtml(item.count)}</b>` : ''
-      lines.push(`${escapeHtml(item.label)}${count} · ${escapeHtml(item.day)} — ${link(item.href, 'открыть')}`)
-      lines.push(`<i>${escapeHtml(item.basis)}</i>`)
-    }
+
+  const { groups, stale } = calling
+  const outside = [groups.length > 0 ? `<b>Зовут</b>: ${escapeHtml(callsBrief(calling))}` : `<b>Зовут</b>\n${noCallsText(calling)}`]
+  if (stale.length > 0) outside.push(`${STALE_TITLE}: ${escapeHtml(staleBrief(stale))}`)
+
+  const inside = groups.flatMap((group) => callLines(`<b>${escapeHtml(group.app.name)}</b>`, group.items))
+  for (const { app, items, computedOn } of stale) {
+    if (items.length > 0) inside.push(...callLines(`<b>${escapeHtml(app.name)}</b> · посчитано ${computedOn}`, items))
   }
-  const names = calling.groups.map((group) => escapeHtml(group.app.name)).join(', ')
-  return `<b>Зовут</b>: ${names}\n${quote(lines)}`
+  if (inside.length > 0) outside.push(quote(inside))
+  return outside.join('\n')
 }
 
 /**
@@ -202,7 +216,7 @@ export function botMessage(input: MessageInput): MessagePart[] {
   const sections = [header(input, allBadToken)]
   if (reads.length === 0) sections.push('В списке для бота нет приложений.')
   if (!allBadToken) {
-    const called = callsSection(reads)
+    const called = callsSection(reads, input.today)
     if (called) sections.push(called)
     for (const read of reads) sections.push(...appSections(read, input))
   }
