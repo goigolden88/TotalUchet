@@ -860,6 +860,26 @@ async function comingBack() {
   })
   check('экран открыт в полночь — смена дня перечитывает, одним проходом', overnight === onePass, `запросов: ${overnight}, в проходе ${onePass}`)
 
+  // Пока нас не было, токен заменили в соседнем приложении: читает он сам, второго прохода нет (Р-33).
+  await run(`new Promise((resolve, reject) => {
+    const open = indexedDB.open('family')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const base = open.result
+      const tx = base.transaction('token', 'readwrite')
+      tx.objectStore('token').put({ key: 'token', value: ${JSON.stringify(`${TOKEN}-2`)} })
+      tx.oncomplete = () => { base.close(); resolve(true) }
+      tx.onerror = () => reject(tx.error)
+    }
+  })`)
+  await shiftClock(midnight + HOURS_2)
+  const renewed = await count(comeBack)
+  check(
+    'вернулся через два часа, а токен сменился — один проход, новым токеном',
+    renewed === onePass && github.auth.slice(-renewed).every((value) => value.endsWith(`${TOKEN}-2`)),
+    `запросов: ${renewed}, в проходе ${onePass}`,
+  )
+
   // На других экранах возвращение не читает.
   for (const hash of ['/settings', '/help']) {
     await go(hash)
