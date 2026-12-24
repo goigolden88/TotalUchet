@@ -6,7 +6,7 @@
  * Место помнится на запись истории, пока открыто приложение.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 
 const places = new Map<string, number>()
@@ -25,7 +25,9 @@ export function usePlace(ready: boolean): void {
     isSet.current = ready
   }, [ready])
 
-  useEffect(() => {
+  // Не `useEffect`: его уборка бывает позже, чем новый экран прокрутит окно
+  // к началу, и место прежнего экрана затиралось бы нулём.
+  useLayoutEffect(() => {
     if (!ready) return
     const save = () => {
       places.set(key, window.scrollY)

@@ -216,7 +216,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 8px;
+  gap: 0 8px;
+  min-height: 48px;
   margin: 4px 0 8px;
   padding: 2px 2px 2px 12px;
   border-radius: 10px;
@@ -227,14 +228,15 @@
 .line__now h2 {
   margin: 0;
   color: inherit;
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: 0;
-  line-height: 44px;
   text-transform: none;
 }
 
+/* Поуже: на 320 px кнопка ещё встаёт рядом с датой, а не строкой ниже. */
 .line__now .btn {
-  padding: 0 12px;
+  padding: 0 10px;
+  font-size: 14px;
 }
 
 .line__unread {
