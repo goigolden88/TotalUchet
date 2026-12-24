@@ -12,7 +12,7 @@ import type { App } from '../app/model.ts'
 import type { DateStr } from '../shared/core/dates.ts'
 import type { Summary } from '../shared/core/summary.ts'
 import { appBlock, hasLiveRow, type Block } from './block.ts'
-import type { ScreenPeriod } from './periods.ts'
+import { findPeriod, type ScreenPeriod } from './periods.ts'
 import { shortDate } from './values.ts'
 
 /** Приложения, у которых отрезок есть, а показать нечего. */
@@ -24,8 +24,17 @@ export const ASLEEP_TITLE = 'Давно не открывали'
 /** Живых нет ни одного. */
 export const NOTHING_LIVE = 'За этот отрезок ни в одном приложении ничего нет.'
 
-/** Приложение с его блоком; `since` — у спящего день расчёта среза, у остальных пусто. */
-export type Placed = { app: App; block: Block; since: string }
+/**
+ * Дни болезни — единственный ключ чужой модели, названный в коде (Р-47);
+ * постоянный, записан в договоре семьи. Второй — только новым решением.
+ */
+const ILLNESS_KEY = 'illness.days'
+
+/**
+ * Приложение с его блоком; `since` — у спящего день расчёта среза, у остальных
+ * пусто; `beside` — у живого дни болезни строкой соседа (Р-47), нет их — пусто.
+ */
+export type Placed = { app: App; block: Block; since: string; beside: string }
 
 export type Division = {
   /** Отрезок есть, и в нём есть что показать. */
@@ -47,12 +56,33 @@ export function divide(apps: readonly App[], latest: ReadonlyMap<string, Summary
       division.unseen.push(app)
       continue
     }
-    const block = appBlock(summary, screen)
-    if (block.body.kind === 'missing') division.asleep.push({ app, block, since: dayWithYear(summary.computedOn, screen.today) })
-    else if (hasLiveRow(block)) division.live.push({ app, block, since: '' })
-    else division.empty.push({ app, block, since: '' })
+    const placed: Placed = { app, block: appBlock(summary, screen), since: '', beside: '' }
+    if (placed.block.body.kind === 'missing') division.asleep.push({ ...placed, since: dayWithYear(summary.computedOn, screen.today) })
+    else if (hasLiveRow(placed.block)) division.live.push(placed)
+    else division.empty.push(placed)
   }
-  return division
+  return { ...division, live: withIllness(division.live, latest, screen) }
+}
+
+/**
+ * Дни болезни — строкой у каждого живого приложения, кроме самого хозяина
+ * (Р-47): «Дни болезни: 3 дня · за всю прошлую — 2 дня («Имя», по 22.12)».
+ * Слова и числа — из готовой строки хозяина; хозяин — первый в порядке
+ * человека, у кого в ней есть что показать, то есть он и сам живой. Ни причины,
+ * ни пересчёта (Я-15); показать нечего — ни слова.
+ */
+function withIllness(live: readonly Placed[], latest: ReadonlyMap<string, Summary>, screen: ScreenPeriod): Placed[] {
+  for (const { app, block } of live) {
+    const row = block.body.kind === 'rows' && block.body.rows.find((each) => each.key === ILLNESS_KEY && each.state === 'live')
+    const summary = latest.get(app.id)
+    if (!row || !summary) continue
+    const view = findPeriod(summary, screen)
+    const upTo = view.found && view.upTo !== null ? `, по ${shortDate(view.upTo)}` : ''
+    const past = row.past === '' ? '' : ` · ${row.past}`
+    const beside = `${row.label}: ${row.value.text}${past} («${app.name}»${upTo})`
+    return live.map((each) => (each.app.id === app.id ? each : { ...each, beside }))
+  }
+  return [...live]
 }
 
 /** Сказать «ничего нет» есть из чего: живых нет, а хоть один срез увиден (Я-21). */

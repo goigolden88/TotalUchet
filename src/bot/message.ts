@@ -154,12 +154,13 @@ function listLines(list: NameList): string[] {
 /**
  * Блок живого приложения — одна или несколько частей: строки, не влезшие
  * в лимит, уходят следующей частью с тем же заголовком. Нулевые и неизвестные
- * строки — их счётом, последней строкой цитаты (Р-45).
+ * строки — их счётом, последней строкой цитаты (Р-45). Дни болезни от другого
+ * приложения — первой строкой цитаты, в продолжении не повторяются (Р-47).
  *
  * Списки названий — снаружи цитаты, сразу под шапкой (Р-31): их видно без
  * раскрытия. В продолжении не повторяются.
  */
-function appSections({ app, block }: Placed): string[] {
+function appSections({ app, block, beside }: Placed): string[] {
   const { body } = block
   // У живого приложения строки есть всегда; остальные — в `groupsSection`.
   if (body.kind !== 'rows') return []
@@ -169,6 +170,7 @@ function appSections({ app, block }: Placed): string[] {
   const { shown, rest } = splitRows(body.rows)
   const units = shown.map(rowLines)
   if (rest) units.push([escapeHtml(rest.title)])
+  if (beside) units.unshift([escapeHtml(beside)])
 
   const sections: string[] = []
   let top = [...head, ...block.lists.flatMap(listLines)]

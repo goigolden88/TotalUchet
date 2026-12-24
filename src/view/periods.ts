@@ -41,9 +41,9 @@ export function previousPeriod(screen: ScreenPeriod): ScreenPeriod | null {
   return screenPeriod(screen.grain === 'week' ? 'lastWeek' : 'lastMonth', screen.today)
 }
 
-/** Что показать по отрезку одного среза. `going` — `goingText`. */
+/** Что показать по отрезку одного среза. `going` — `goingText`, `upTo` — `upToDay`. */
 export type PeriodView =
-  | { found: true; period: PeriodSummary; going: string }
+  | { found: true; period: PeriodSummary; going: string; upTo: DateStr | null }
   | { found: false; text: string }
 
 /**
@@ -70,6 +70,16 @@ function goingText(summary: Summary, period: PeriodSummary, today: DateStr): str
   return ''
 }
 
+/**
+ * День, по который верны числа отстающего отрезка, — для строки, стоящей вдали
+ * от своей свежести (Р-47). Посчитано по сегодня или отрезок досчитан — `null`.
+ */
+function upToDay({ computedOn }: Summary, { to, through }: PeriodSummary, today: DateStr): DateStr | null {
+  const day = through ?? computedOn
+  const isBehind = today <= to ? day < today : computedOn <= to || day < to
+  return isBehind ? day : null
+}
+
 /** Отрезок среза с теми же зерном и концами, что у отрезка экрана. */
 export function findPeriod(summary: Summary, screen: ScreenPeriod): PeriodView {
   const period = summary.periods.find(
@@ -79,7 +89,7 @@ export function findPeriod(summary: Summary, screen: ScreenPeriod): PeriodView {
     const what = screen.grain === 'week' ? 'этой недели' : 'этого месяца'
     return { found: false, text: `не известно: срез посчитан ${shortDate(summary.computedOn)}, ${what} в нём нет` }
   }
-  return { found: true, period, going: goingText(summary, period, screen.today) }
+  return { found: true, period, going: goingText(summary, period, screen.today), upTo: upToDay(summary, period, screen.today) }
 }
 
 /** «посчитано ДД.ММ · по записям по ДД.ММ»; записей нет — так и сказано. */

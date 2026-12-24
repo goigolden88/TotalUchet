@@ -428,6 +428,54 @@ describe('лимит Телеграма (Р-26)', () => {
   })
 })
 
+describe('дни болезни — первой строкой цитаты у остальных живых (Р-47)', () => {
+  const MEADOW: App = { ...SHELF, id: 'A3', name: 'Луг & <Ко>', order: 3 }
+  const LINE = 'Дни &lt;болезни&gt;: 3 дня («Луг &amp; &lt;Ко&gt;», по 27.09)'
+
+  /** Срез воскресенья с одними этими строками на каждом отрезке. */
+  function withRows(metrics: Metric[]): Summary {
+    const base = summaryOn('2026-09-27')
+    return { ...base, attention: [], periods: base.periods.map((period) => ({ ...period, metrics })) }
+  }
+  const row = (key: string, label: string, value: Metric['value'], basis = 'по записям'): Metric => ({ key, label, value, basis })
+  const walks = row('meadow.walks', 'Прогулки', { n: 2, unit: 'count' })
+  const owner = (days: number) => withRows([walks, row('illness.days', 'Дни <болезни>', { n: days, unit: 'days' })])
+  const reads = (summary: Summary): AppRead[] => [
+    { app: SHELF, kind: 'read', summary: { ...summaryOn('2026-09-27'), attention: [] } },
+    { app: POND, kind: 'read', summary: { ...summaryOn('2026-09-27'), attention: [] } },
+    { app: MEADOW, kind: 'read', summary },
+  ]
+
+  it('внутри цитаты, первой, один раз на приложение; у хозяина — только своя строка; всё экранировано', () => {
+    const html = text(reads(owner(3)))
+    expect(html.split(`<blockquote expandable>${LINE}\nЧтение — 1 ч 55 мин`)).toHaveLength(3)
+    expect(html.split(LINE)).toHaveLength(3)
+    expect(html).toContain('<blockquote expandable>Прогулки — 2\n<i>по записям</i>\nДни &lt;болезни&gt; — 3 дня\n')
+    expect(html.replace(/<blockquote[^>]*>[\s\S]*?<\/blockquote>/g, '')).not.toContain('болезни')
+  })
+
+  it('болезни нет — сообщение прежнее: у соседей ни слова', () => {
+    const [without, zero] = [withRows([walks]), owner(0)].map((summary) => text(reads(summary)))
+    expect(zero).toBe(without?.replace('Прогулки — 2\n<i>по записям</i>', 'Прогулки — 2\n<i>по записям</i>\nДни &lt;болезни&gt; — 0 дней\n<i>по записям</i>'))
+    expect(without).toContain('<blockquote expandable>Чтение — 1 ч 55 мин\n<i>по 2 сеансам</i></blockquote>')
+  })
+
+  it('блок разрезан по лимиту — строка только в первой части', () => {
+    const long = Array.from({ length: 40 }, (_, index) => row(`k${index}`, `Строка ${index}`, { n: index + 1, unit: 'count' }, 'основание '.repeat(20)))
+    const parts = botMessage(
+      input([
+        { app: SHELF, kind: 'read', summary: withRows(long) },
+        { app: MEADOW, kind: 'read', summary: owner(3) },
+      ]),
+    )
+    for (const part of parts) expect(part.html.length).toBeLessThanOrEqual(MESSAGE_LIMIT)
+    const html = parts.map((part) => part.html).join('\n')
+    expect(html.match(/<b>Полка<\/b>/g)?.length).toBeGreaterThan(1)
+    expect(html.split(LINE)).toHaveLength(2)
+    expect(html).toContain(`<blockquote expandable>${LINE}\nСтрока 0 — 1\n`)
+  })
+})
+
 describe('список не читается (Р-29)', () => {
   it('сообщение со словами причины', () => {
     expect(listProblemMessage('Мой учёт', 'файл — не JSON')).toEqual([

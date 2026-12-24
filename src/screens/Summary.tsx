@@ -153,8 +153,8 @@ export function Summary() {
           ))}
 
           {nothingLive && <p className="muted period">{NOTHING_LIVE}</p>}
-          {division.live.map(({ app, block }) => (
-            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} />
+          {division.live.map(({ app, block, beside }) => (
+            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} beside={beside} />
           ))}
           {division.unseen.map((app) => (
             <AppBlock key={app.id} app={app} state={states.get(app.id)} block={null} />
@@ -228,18 +228,21 @@ function QuietGroup({
 
 /**
  * Блок приложения: свежесть, состояние чтения, отрезок, строки и списки хозяина.
- * Среза ещё не видели — `block` пуст. `grouped` — внутри группы пустых или
+ * Среза ещё не видели — `block` пуст. `beside` — дни болезни от другого
+ * приложения, над строками (Р-47). `grouped` — внутри группы пустых или
  * спящих: подгруппой, и строки там все на своих местах.
  */
 function AppBlock({
   app,
   state,
   block,
+  beside = '',
   grouped = false,
 }: {
   app: App
   state: AppState | undefined
   block: Block | null
+  beside?: string
   grouped?: boolean
 }) {
   const line = state ? stateLine(state) : ''
@@ -256,6 +259,7 @@ function AppBlock({
       {body && body.kind !== 'missing' && (
         <>
           {body.going && <p className="muted">{body.going}</p>}
+          {beside && <p className="muted">{beside}</p>}
           {body.kind === 'unknown' ? (
             <p className="muted">{body.text}</p>
           ) : (
