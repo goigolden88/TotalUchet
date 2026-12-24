@@ -163,15 +163,16 @@ describe('связка на «Сводке» (Р-19)', () => {
   it('неделя закончилась недосчитанной — та же строка, что в блоке приложения (Р-39)', () => {
     // 28.09.2026 — понедельник: срезы 24.09 и 23.09 — середина прошлой недели.
     const [shelf, garden] = bundleView(BEDS, APPS, STATES, screenPeriod('lastWeek', '2026-09-28'), new Map())
-    expect(shelf?.going).toBe('закончилась, посчитано только по 24.09 — открой приложение с сетью')
-    expect(garden?.going).toBe('закончилась, посчитано только по 23.09 — открой приложение с сетью')
+    const unfinished = 'Неделя закончилась 27.09, а посчитана не до конца — открой приложение с сетью'
+    expect(shelf?.going).toBe(unfinished)
+    expect(garden?.going).toBe(unfinished)
     expect(shelf?.rows.map((row) => row.key)).toEqual(['reading', 'pages'])
   })
 
   it('отрезок «не известно» целиком — строка о нём остаётся, слова хозяина — отдельно (Р-39)', () => {
     const weeksOnly = new Map([['shelf', state('shelf', slice(TODAY, [metric('reading', 'Чтение', 3)], 'none'))]])
     const [shelf] = bundleView(BEDS, [SHELF], weeksOnly, screenPeriod('lastMonth', '2026-10-01'), new Map())
-    expect(shelf?.going).toBe('закончился, посчитано только по 24.09 — открой приложение с сетью')
+    expect(shelf?.going).toBe('Месяц закончился 30.09, а посчитан не до конца — открой приложение с сетью')
     expect(shelf?.notes).toEqual([{ text: 'не известно — месяцы не считаю', calm: true }])
   })
 
