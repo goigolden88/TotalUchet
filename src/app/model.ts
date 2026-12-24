@@ -62,7 +62,7 @@ export type Seen = Base & {
   readAt: string
   /** Отпечаток файла в репозитории данных: тот же — не скачивать заново. */
   sha: string
-  /** Как пришёл, после parseSummary. */
+  /** Как пришёл, после parseSummary; `ahead` — только у самого свежего дня, у прежних вырезан (Р-53). */
   summary: Summary
 }
 

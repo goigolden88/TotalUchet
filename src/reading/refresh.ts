@@ -9,7 +9,7 @@
 import type { App, Seen } from '../app/model.ts'
 import { shortDate, shortDateTime } from '../view/values.ts'
 import { NOT_GIVEN, readSummary, type Failure } from './read.ts'
-import { confirm, lastSeen, remember } from './seen.ts'
+import { confirm, forgetOldAhead, lastSeen, remember } from './seen.ts'
 
 export type AppState = {
   /** Что показать: свежий или последний увиденный срез. */
@@ -43,8 +43,16 @@ export async function refreshApp(
   })
 
   switch (result.kind) {
-    case 'new':
-      return { seen: await remember(app.id, result.sha, result.summary, now()), status: 'fresh', text: '', dbName: result.dbName }
+    case 'new': {
+      const seen = await remember(app.id, result.sha, result.summary, now())
+      try {
+        // Сначала записан новый день, потом режутся старые (Р-53): оборвётся посередине — останутся лишние планы, но не пропадут нужные.
+        await forgetOldAhead(app.id, seen.computedOn)
+      } catch {
+        // Срез уже прочитан и записан; лишнее уберётся при следующем новом дне.
+      }
+      return { seen, status: 'fresh', text: '', dbName: result.dbName }
+    }
     case 'same':
       // Тот же отпечаток бывает только у увиденного, но база могла опустеть между шагами.
       return last
