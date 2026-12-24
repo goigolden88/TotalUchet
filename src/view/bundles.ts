@@ -10,7 +10,8 @@
 import { rowId } from '../app/bundles.ts'
 import type { App, Bundle, BundleRow } from '../app/model.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
-import { findPeriod, freshness, type ScreenPeriod } from './periods.ts'
+import { HOLE } from './past.ts'
+import { findPeriod, freshness, isOld, type ScreenPeriod } from './periods.ts'
 import { rowChoices, type RowChoice } from './rows.ts'
 import { formatValue, shortDate, type ValueText } from './values.ts'
 
@@ -73,8 +74,12 @@ function appView(
   const line = stateLine(state)
   if (line) view.notes.push({ text: line, calm: isCalm(state) })
 
+  const old = isOld(screen)
   const summary = state.seen?.summary
-  if (!summary) return view
+  if (!summary) {
+    if (old && !line) view.notes.push({ text: HOLE[screen.grain].one, calm: true })
+    return view
+  }
   view.fresh = freshness(summary)
 
   const choices = rowChoices(summary)
@@ -98,12 +103,13 @@ function appView(
   }
 
   // Отрезок, которого нет, или «не известно» целиком уже сказаны строкой выше —
-  // «нет за этот отрезок» у каждой строки их бы повторило. Нет нигде — говорится всегда.
+  // «нет за этот отрезок» у каждой строки их бы повторило. Нет нигде — говорится всегда,
+  // кроме старого отрезка (Р-54): строка могла появиться позже, и связка верна.
   const periodSaid = !period.found || 'unknown' in period.period.metrics
   for (const key of keys) {
     if (shown.has(key)) continue
     const label = labelOf(key, choices, archive)
-    if (!inSlice.has(key)) {
+    if (!inSlice.has(key) && !old) {
       view.rows.push({
         kind: 'absent',
         key,

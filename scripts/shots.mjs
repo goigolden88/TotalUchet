@@ -31,9 +31,9 @@ import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
 import { buildSummary, SUMMARY_PATH, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { STALE_TITLE } from '../src/view/attention.ts'
-import { ASLEEP_TITLE, EMPTY_TITLE, NOTHING_LIVE } from '../src/view/division.ts'
+import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE, NO_SLICES,NOTHING_LIVE } from '../src/view/division.ts'
 import { HOLE } from '../src/view/past.ts'
-import { CHOICES } from '../src/view/periods.ts'
+import { CHOICES, periodHref } from '../src/view/periods.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = join(ROOT, 'shots')
@@ -168,7 +168,12 @@ const POND_ARCHIVE = [
     const said = minutes[index]
     const value = typeof said === 'string' ? { unknown: 'no-data', text: said } : { n: said, unit: 'minutes' }
     const row = said === null ? { key: 'pond.total', label: 'Всего у пруда', value: { n: 60, unit: 'minutes' } } : { key: PAST_KEY, label: PAST_LABEL, value }
-    return { ...period, through: period.to >= day ? day : null, metrics: [{ ...row, basis: 'по записям прогулок' }] }
+    // Соседние строки того же среза — для «Экрана периода» (Р-54): счёт и вторая строка серии, с полосами.
+    const beside = [
+      { key: 'pond.visits', label: 'Выходы к пруду', value: { n: 3, unit: 'count' } },
+      { key: 'pond.group.morning', label: 'Утром у пруда', value: { n: 50, unit: 'minutes' } },
+    ]
+    return { ...period, through: period.to >= day ? day : null, metrics: [...beside, row].map((each) => ({ ...each, basis: 'по записям прогулок' })) }
   })
   return buildSummary({ periods, attention: [] }, {}, day)
 })
@@ -328,6 +333,10 @@ const SCREENS = [
   { name: 'past-reading', hash: '/', apps: true, history: 'hold', ready: SUMMARY_READY, then: OPEN_SHELF_PAST, opened: says('Дочитываю прежние недели…') },
   { name: 'past-failed', hash: '/', apps: true, history: 'refuse', ready: SUMMARY_READY, then: OPEN_SHELF_PAST, opened: `document.querySelector('.past__failed')` },
   { name: 'past-lost', hash: '/past?app=nowhere&key=gone', apps: true, ready: `document.querySelector('.past .stub')` },
+  // «Экран периода» (Р-54): «Пруд» — из архива, у «Полки» среза нет; неделя не досчитана; пустая — в дыре архива, с шагами в обе стороны.
+  { name: 'period-week', hash: periodHref('week', '2026-11-30'), apps: true, ready: `document.querySelector('.period-view .bar__fill') && ${says('посчитано только по 02.12')} && byText('button', ${JSON.stringify(NO_SLICE_TITLE)})` },
+  { name: 'period-month', hash: periodHref('month', '2026-10-01'), apps: true, ready: `document.querySelector('.period-view .bar__fill') && ${says('Октябрь 2026')}` },
+  { name: 'period-empty', hash: periodHref('week', '2026-10-19'), apps: true, ready: `${says(NO_SLICES)} && document.querySelectorAll('.period-view .steps .btn').length === 2` },
   // После перерыва (Я-59): обновления — одной строкой, «Сводка» под ней. За собой убирает «Понятно».
   { name: 'updates', hash: '/', apps: true, ready: SUMMARY_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${SUMMARY_READY}`, after: `byText('button', 'Понятно').click();` },
   { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
@@ -595,8 +604,8 @@ function measure(width) {
       outside.add(el)
     }
 
-    // «Спросить ИИ» — кнопки и чипы, выпадающие списки, строки «Сводки» и «Как было» — под палец, не ниже 44 px.
-    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select, .metric__link, .past .switch__btn')) {
+    // «Спросить ИИ» — кнопки и чипы, выпадающие списки, строки «Сводки» и «Как было», шаги «Экрана периода» — под палец, не ниже 44 px.
+    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select, .metric__link, .past .switch__btn, .period-view .btn')) {
       found.push({ what: 'ниже 44 px', element: name(el), over: Math.ceil(44 - box.height) })
     }
 

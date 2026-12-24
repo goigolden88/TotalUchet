@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { helpSections } from './help.ts'
 import helpSource from './help.ts?raw'
 import screenSource from './Help.tsx?raw'
+import { PERIOD_TITLE } from '../view/periods.ts'
 import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
 
 /** Исходники приложения и ядра текстом — без тестов и без самой справки. */
@@ -42,6 +43,7 @@ describe('справка', () => {
     expect(sections.map((section) => section.title)).toEqual([
       SUMMARY_TAB.name,
       'Как было',
+      PERIOD_TITLE,
       FAMILY_TAB.name,
       'Связки',
       'Спросить ИИ',

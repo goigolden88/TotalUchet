@@ -40,8 +40,8 @@ import { askFileName } from '../src/shared/core/ask.ts'
 import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
-import { CHOICES, findPeriod, screenPeriod } from '../src/view/periods.ts'
-import { ASLEEP_TITLE, EMPTY_TITLE } from '../src/view/division.ts'
+import { CHOICES, findPeriod, periodFrom, periodHref, periodTitle, screenPeriod } from '../src/view/periods.ts'
+import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE } from '../src/view/division.ts'
 import { HOLE } from '../src/view/past.ts'
 import { formatValue, shortDate } from '../src/view/values.ts'
 
@@ -1035,6 +1035,7 @@ async function scenario(profile) {
   await bars()
   await divided()
   await past()
+  await period()
   await bundles()
   await botList()
   await familyCopy()
@@ -1402,6 +1403,86 @@ async function past() {
   const lost = await screen()
   check('«Как было»: строка не нашлась — фраза и ссылка на «Сводку»', has(lost, 'Строка не нашлась') && (await run(`document.querySelector('.past .stub a')?.getAttribute('href')`)) === '#/', line(lost, 'не нашлась'))
 
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
+}
+
+/**
+ * «Экран периода» (Р-54): с недели «Как было» — вся семья за неё, без запросов;
+ * «Раньше» дважды, «Назад» один раз — та же строка ряда. Прошлая неделя —
+ * слово в слово как на «Сводке». По прямой ссылке читает один раз за запуск.
+ * Недели «Полки» прочитаны шагом раньше, у «Пруда» — только сегодняшний срез.
+ */
+async function period() {
+  const BACK = 3
+  const open = `document.querySelector('.period-view section.block')`
+  const week = (back) => periodTitle(periodFrom('week', addDays(DAY, -7 * back), DAY))
+  const title = () => run(`document.querySelector('.period-view h1')?.textContent`)
+  const press = async (label) => {
+    await act(`startsWith('.period-view button', ${JSON.stringify(label)}).click();`)
+    await sleep(300)
+  }
+  const openWeek = async (back) => {
+    await act(`document.querySelectorAll('.past a.metric__link')[${back}].click();`)
+    await waitFor(open)
+  }
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 480, deviceScaleFactor: 1, mobile: true })
+  await act(`byText('button', 'Прошлая неделя').click();`)
+  await sleep(200)
+  const lastWeek = await act(`
+    const all = [...document.querySelectorAll('#root .switch, #root section.block:not(.fold--sub)')];
+    return all.slice(all.findIndex((el) => el.classList.contains('switch')) + 1).map((el) => el.innerText).join('|');
+  `)
+
+  await act(`fold('Полка').querySelector('a.metric__link').click();`)
+  await waitFor(`document.querySelectorAll('.past a.metric__link').length > ${BACK + 2}`)
+  await sleep(500)
+  await run('window.scrollTo(0, 250)')
+  await sleep(300)
+  const place = await run('window.scrollY')
+  const before = github.paths.length
+
+  await openWeek(BACK)
+  const old = await screen()
+  check('«Экран периода»: неделя из ряда — заголовок и строка с числом той недели', (await title()) === week(BACK) && has(old, `${50 + BACK} мин`), `${await title()}`)
+  check('«Экран периода»: открылся с начала', (await run('window.scrollY')) === 0)
+  const noSlice = (await act(`return fold(${JSON.stringify(NO_SLICE_TITLE)})?.innerText ?? '';`)).replace(/\s+/g, ' ')
+  check('«Экран периода»: у кого среза нет — в свёрнутой группе с именами', has(noSlice, '· Грядка, Опечатка в имени, Пруд') && !has(noSlice, HOLE.week.one), noSlice)
+  check('«Экран периода»: ни «Давно не открывали», ни ошибок чтения, ни списков дня', !has(old, ASLEEP_TITLE) && !has(old, 'токен не видит') && !has(old, 'Борода'))
+
+  await press('‹ Раньше')
+  await press('‹ Раньше')
+  const earlier = await screen()
+  check('«Раньше» дважды — две недели назад', (await title()) === week(BACK + 2) && has(earlier, '45 мин'), String(await title()))
+  await press('Позже ›')
+  check('«Позже» — на неделю вперёд', (await title()) === week(BACK + 1), String(await title()))
+  await run('history.back()')
+  await waitFor(`document.querySelectorAll('.past a.metric__link').length > ${BACK + 2}`)
+  await sleep(300)
+  const back = await run('window.scrollY')
+  check('«Назад» один раз — снова «Как было», на том же месте', place > 0 && back === place, `${place} → ${back}`)
+
+  await openWeek(1)
+  const same = await act(`return [...document.querySelectorAll('.period-view section.block:not(.fold--sub)')].map((el) => el.innerText).join('|');`)
+  check('«Экран периода»: прошлая неделя — слово в слово как на «Сводке»', same !== '' && same === lastWeek, same === lastWeek ? '' : `${same}\n${lastWeek}`)
+  check('«Экран периода»: пришли с другого экрана — ни одного запроса', github.paths.length === before, `запросов: ${github.paths.length - before}`)
+
+  await go(periodHref('week', '2026-02-30'))
+  const wrong = await screen()
+  check('«Экран периода»: кривой адрес — фраза и ссылка на «Сводку»', has(wrong, 'Такого отрезка нет') && (await run(`document.querySelector('.period-view .stub a')?.getAttribute('href')`)) === '#/', line(wrong, 'Такого'))
+
+  await go(periodHref('week', addDays(DAY, -7 * BACK)))
+  const start = github.paths.length
+  await send('Page.reload')
+  await waitFor(open)
+  await sleep(1500)
+  const once = github.paths.length - start
+  await press('‹ Раньше')
+  await sleep(500)
+  check('«Экран периода» по прямой ссылке читает один раз', once > 0 && github.paths.length - start === once, `запросов: ${once}, после шага ${github.paths.length - start}`)
+
+  await send('Emulation.clearDeviceMetricsOverride')
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
 }

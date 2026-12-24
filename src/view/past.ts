@@ -7,13 +7,14 @@
  * не ноль. Без React и без базы.
  */
 
-import type { Seen } from '../app/model.ts'
+import type { App, Seen } from '../app/model.ts'
 import { addDays, addMonths, formatDate, formatPeriod, monthOf, monthPeriod, weekPeriod, type DateStr, type Period } from '../shared/core/dates.ts'
 import type { Grain, Metric, PeriodSummary, Value } from '../shared/core/summary.ts'
+import { earliest, latestFirst, latestWith } from './archive.ts'
 import { measureOf } from './block.ts'
-import { findPeriod } from './periods.ts'
-import { labelsFrom } from './rows.ts'
-import { formatValue, shortDate, type ValueText } from './values.ts'
+import { behindText, periodHref, type ScreenPeriod } from './periods.ts'
+import { labelsFrom, rowChoices } from './rows.ts'
+import { formatValue, type ValueText } from './values.ts'
 
 /** Маршрут экрана: постоянный — на него ведёт «Сводка». */
 export const PAST_PATH = '/past'
@@ -41,6 +42,20 @@ export function pastHref(app: string, grain: Grain, key: string): string {
   return `${PAST_PATH}?${new URLSearchParams({ app, grain, key })}`
 }
 
+/**
+ * Ряд первой строки первого приложения, чей срез её отдал, — «Экрану периода»,
+ * открытому не с ряда (Р-54); `null` — строк нет ни у кого.
+ */
+export function firstPastHref(apps: readonly App[], archive: ReadonlyMap<string, readonly Seen[]>, grain: Grain): string | null {
+  for (const app of apps) {
+    for (const { summary } of latestFirst(archive.get(app.id) ?? [])) {
+      const row = rowChoices(summary)[0]
+      if (row) return pastHref(app.id, grain, row.key)
+    }
+  }
+  return null
+}
+
 /** Зерно из адреса; незнакомое или пустое — недели. */
 export function grainFrom(value: string | null): Grain {
   return GRAINS.find((grain) => grain.id === value)?.id ?? 'week'
@@ -49,10 +64,12 @@ export function grainFrom(value: string | null): Grain {
 /**
  * Одна запись ряда: отрезок или несколько отрезков-дыр подряд. `note` — «идёт,
  * по», «посчитано только по», «данные только по»; досчитан — пусто. `bar` —
- * длина полосы, 1 — наибольшее в ряду; `null` — без полосы.
+ * длина полосы, 1 — наибольшее в ряду; `null` — без полосы. `href` — «Экран
+ * периода» этого отрезка (Р-54); у дыры из нескольких — `null`.
  */
 export type PastRow = {
   from: DateStr
+  href: string | null
   dates: string
   value: ValueText
   note: string
@@ -71,11 +88,11 @@ export function pastView(seen: readonly Seen[], key: string, grain: Grain, today
   const label = labelsFrom(seen).get(key)
   if (label === undefined) return null
 
-  const latestFirst = [...seen].sort((a, b) => b.computedOn.localeCompare(a.computedOn))
+  const sorted = latestFirst(seen)
   const start = earliest(seen, grain)
   const found = lastPeriods(grain, today)
     .filter((period) => start !== null && period.from >= start)
-    .map((period) => ({ period, inSlice: latestWith(latestFirst, grain, period, today) }))
+    .map((period) => ({ period, inSlice: inLatest(sorted, { grain, ...period, today }) }))
 
   const rows: PastRow[] = []
   const values: (Value | null)[] = []
@@ -97,6 +114,7 @@ export function pastView(seen: readonly Seen[], key: string, grain: Grain, today
     const value = 'unknown' in said ? said : (metric?.value ?? null)
     rows.push({
       from: period.from,
+      href: periodHref(grain, period.from),
       dates: formatPeriod(period),
       value: value === null ? { text: ROW_ABSENT, muted: true } : formatValue(value),
       note: inSlice.note,
@@ -118,30 +136,16 @@ function lastPeriods(grain: Grain, today: DateStr): Period[] {
   )
 }
 
-/** Начало самого раннего отрезка этого зерна в архиве. */
-function earliest(seen: readonly Seen[], grain: Grain): DateStr | null {
-  const starts = seen.flatMap((one) => one.summary.periods.filter((period) => period.grain === grain).map((period) => period.from))
-  return starts.sort()[0] ?? null
-}
-
-/** Отрезок в самом позднем срезе, где он есть, — тем же поиском по концам, что на «Сводке» (Р-04). */
-function latestWith(
-  latestFirst: readonly Seen[],
-  grain: Grain,
-  { from, to }: Period,
-  today: DateStr,
-): { metrics: PeriodSummary['metrics']; note: string } | null {
-  for (const { summary } of latestFirst) {
-    const view = findPeriod(summary, { grain, from, to, today })
-    if (!view.found) continue
-    const { metrics } = view.period
-    if (today <= to) return { metrics, note: view.going || 'идёт' }
-    if (view.upTo === null) return { metrics, note: '' }
-    // «Открой приложение» здесь не говорится: давний отрезок срез уже не досчитает.
-    const what = summary.computedOn <= to ? 'посчитано только по' : 'данные только по'
-    return { metrics, note: `${what} ${shortDate(view.upTo)}` }
-  }
-  return null
+/**
+ * Строки отрезка из самого позднего среза, где он есть, и досчитан ли он.
+ * Коротко и у прошлой недели: совет открыть приложение даёт «Сводка».
+ */
+function inLatest(sorted: readonly Seen[], screen: ScreenPeriod): { metrics: PeriodSummary['metrics']; note: string } | null {
+  const found = latestWith(sorted, screen)
+  if (!found) return null
+  const { seen, view } = found
+  const isGoing = screen.today <= screen.to
+  return { metrics: view.period.metrics, note: isGoing ? view.going || 'идёт' : behindText(seen.summary, view.period, screen.today) }
 }
 
 /** Дыра: отрезки идут от свежего к раннему. */
@@ -152,6 +156,7 @@ function holeRow(hole: readonly Period[], grain: Grain): PastRow {
   const isOne = hole.length === 1
   return {
     from: oldest.from,
+    href: isOne ? periodHref(grain, oldest.from) : null,
     dates: isOne ? formatPeriod(newest) : `с ${formatDate(oldest.from)} по ${formatDate(newest.to)}`,
     value: { text: isOne ? HOLE[grain].one : HOLE[grain].many, muted: true },
     note: '',
