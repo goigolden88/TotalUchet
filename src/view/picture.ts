@@ -14,12 +14,6 @@ import { latestFirst, latestWith } from './archive.ts'
 import { divide, nothingLiveText, unreadApps, type Division } from './division.ts'
 import { isOld, type ScreenPeriod } from './periods.ts'
 
-/** Приложения, у которых старого отрезка нет ни в одном срезе: не известно, а не ноль. */
-export const NO_SLICE_TITLE = 'Среза за этот отрезок нет'
-
-/** Старого отрезка нет ни у одного приложения. */
-export const NO_SLICES = 'Не известно: ни один срез этого отрезка не сохранился.'
-
 export type Picture = {
   /** `now` — как на «Сводке», `archive` — старый отрезок, `none` — его нет ни у кого. */
   kind: 'now' | 'archive' | 'none'

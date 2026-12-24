@@ -7,10 +7,10 @@ import { Fold } from '../shared/ui/Fold.tsx'
 import { foldSummary } from '../ui/reading.tsx'
 import { splitRows, type Block, type BlockRow } from '../view/block.ts'
 import { bundleBrief, bundleView, type ArchiveLabels } from '../view/bundles.ts'
-import { ASLEEP_TITLE, EMPTY_TITLE, placedName, type Placed } from '../view/division.ts'
+import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE, placedName, type Placed } from '../view/division.ts'
 import { HOLE, pastHref } from '../view/past.ts'
 import type { ScreenPeriod } from '../view/periods.ts'
-import { NO_SLICE_TITLE, type Picture } from '../view/picture.ts'
+import type { Picture } from '../view/picture.ts'
 import { FAMILY_TAB } from './tabs.ts'
 
 /** Приложений нет — та же заглушка на «Сводке» и на «Экране периода». */
