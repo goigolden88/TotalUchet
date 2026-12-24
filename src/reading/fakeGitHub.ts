@@ -1,6 +1,7 @@
 /**
  * Подставной GitHub для тестов чтения: ровно те запросы, которые делает
- * клиент ядра на пути «доступ → голова → дерево → файл».
+ * клиент ядра на пути «доступ → голова → дерево → файл», и два запроса
+ * истории (Р-52) — список версий файла и файл на коммите.
  *
  * Репозитории и срезы — выдуманные (Р-01). Ни одного настоящего имени.
  */
@@ -18,6 +19,16 @@ export type FakeRepo = {
   push?: boolean
   /** Файлы в корне; `null` — репозиторий без единого коммита. */
   files?: Record<string, string> | null
+  /** Прежние версии файлов (Р-52); с `files` не связаны. Нет — история пуста. */
+  history?: readonly FakeVersion[]
+}
+
+export type FakeVersion = {
+  path: string
+  /** Когда закоммичена, ISO 8601. */
+  at: string
+  /** `null` — этим коммитом файл удалён. */
+  content: string | null
 }
 
 export type FakeGitHub = {
@@ -69,6 +80,24 @@ export function fakeGitHub(repos: Record<string, FakeRepo>, options: { offline?:
     }
     if (repo.filesStatus) return refusal(repo.filesStatus, repo.limited)
     if (repo.files === null) return json(409, { message: 'Git Repository is empty.' })
+
+    // История: отпечаток коммита — место версии в списке.
+    const history = repo.history ?? []
+    const { pathname, searchParams: query } = new URL(url)
+    if (path.startsWith('commits?')) {
+      const inside = (at: string) => Date.parse(at) >= Date.parse(query.get('since') ?? '') && Date.parse(at) <= Date.parse(query.get('until') ?? '')
+      const found = history
+        .map(({ path: file, at }, index) => ({ file, at, sha: `v${index}` }))
+        .filter(({ file, at }) => file === query.get('path') && inside(at))
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+        .slice(0, Number(query.get('per_page') ?? 30))
+      return json(200, found.map(({ sha, at }) => ({ sha, commit: { committer: { date: at } } })))
+    }
+    if (path.startsWith('contents/')) {
+      const version = history[Number(query.get('ref')?.slice(1))]
+      if (!version || version.content === null || !pathname.endsWith(`/contents/${version.path}`)) return refusal(404)
+      return json(200, { content: base64(version.content), encoding: 'base64', sha: await blobSha(version.content) })
+    }
 
     const files = repo.files ?? {}
     const entries = await Promise.all(

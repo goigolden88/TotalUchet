@@ -52,6 +52,12 @@ export async function remember(app: string, sha: string, summary: Summary, readA
   })
 }
 
+/** Срез из истории (Р-52) — в архив, если за этот день расчёта записи ещё нет; есть — она не трогается. */
+export async function rememberMissing(app: string, sha: string, summary: Summary, readAt: string): Promise<void> {
+  if (await db.get('seen', seenId(app, summary.computedOn))) return
+  await remember(app, sha, summary, readAt)
+}
+
 /** Отпечаток тот же — срез прежний, но проверен сейчас: новый `readAt` (Р-11). */
 export async function confirm(seen: Seen, readAt: string): Promise<Seen> {
   return db.put('seen', { ...seen, readAt })
