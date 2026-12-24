@@ -21,6 +21,11 @@ export async function lastSeen(app: string): Promise<Seen | undefined> {
   return latest
 }
 
+/** Весь архив приложения — для «Как было» (Р-51); порядок не обещан. */
+export function allSeen(app: string): Promise<Seen[]> {
+  return db.getByIndex('seen', 'app', app)
+}
+
 /** Последние увиденные срезы всех приложений: id приложения → запись. */
 export async function lastSeenAll(apps: readonly string[]): Promise<Map<string, Seen>> {
   const found = new Map<string, Seen>()
