@@ -3,8 +3,8 @@
  *
  * Шапка, «Зовут», блок каждого живого приложения, пустые и спящие — одной
  * строкой на группу (Р-45), ссылка на «Сводку» — теми же функциями `view/`,
- * что экран: ничего не считается (Я-15), своих слов о данных нет. Живых нет —
- * сообщение без звука. Блоки — сворачиваемой цитатой Телеграма
+ * что экран: ничего не считается (Я-15), своих слов о данных нет. Живых нет,
+ * а все прочитаны — сообщение без звука (Р-48). Блоки — сворачиваемой цитатой Телеграма
  * (`blockquote expandable`), аналогом `Fold`: снаружи то, что у свёрнутого
  * на экране, внутри — строки с основаниями. Списки названий — снаружи
  * цитаты (Р-31). У строки серии — полоса символами под строкой (Р-35, Р-38).
@@ -48,8 +48,8 @@ export type BotChoice = Extract<Choice, 'lastWeek' | 'thisWeek' | 'lastMonth'>
 /** Итог чтения одного приложения. */
 export type AppRead =
   | { app: App; kind: 'read'; summary: Summary }
-  /** Не прочитан или среза не отдаёт — слова «Сводки»; `badToken` — 401. */
-  | { app: App; kind: 'failed'; text: string; badToken: boolean }
+  /** Не прочитан или среза не отдаёт — слова «Сводки»; `badToken` — 401, `notGiven` — не отдаёт: не сбой (Р-48). */
+  | { app: App; kind: 'failed'; text: string; badToken: boolean; notGiven: boolean }
 
 export type MessageInput = {
   title: string
@@ -217,8 +217,8 @@ function pack(sections: readonly string[], silent: boolean): MessagePart[] {
 
 /**
  * Сообщение бота на отрезок. Живых нет — без звука, но не молчание: его
- * не отличить от поломки (Р-45). Ни одного среза не прочитано — со звуком:
- * это не тихая неделя, а поломка.
+ * не отличить от поломки (Р-45). Хоть одно приложение не прочиталось или
+ * ни одного среза нет — со звуком: это не тихая неделя, а поломка (Р-48).
  */
 export function botMessage(input: MessageInput): MessagePart[] {
   const reads = ordered(input.reads.map((read) => ({ ...read.app, read }))).map((item) => item.read)
@@ -241,7 +241,8 @@ export function botMessage(input: MessageInput): MessagePart[] {
     if (groups) sections.push(groups)
   }
   sections.push(link(input.summaryUrl, `Открыть «${input.title}»`))
-  return pack(sections, isNothingLive(division))
+  const allRead = reads.every((read) => read.kind === 'read' || read.notGiven)
+  return pack(sections, isNothingLive(division) && allRead)
 }
 
 /** Сообщение, когда список приложений не читается (Р-29). */

@@ -87,12 +87,12 @@ export async function runBot(input: RunInput): Promise<RunResult> {
           return { app, kind: 'read', summary: result.summary }
         case 'same':
           // Без отпечатка «тот же» не бывает.
-          return { app, kind: 'failed', text: 'срез не прочитан', badToken: false }
+          return { app, kind: 'failed', text: 'срез не прочитан', badToken: false, notGiven: false }
         case 'none':
         case 'broken':
-          return { app, kind: 'failed', text: result.text, badToken: false }
+          return { app, kind: 'failed', text: result.text, badToken: false, notGiven: result.kind === 'none' }
         case 'failed':
-          return { app, kind: 'failed', text: result.text, badToken: result.failure === 'badToken' }
+          return { app, kind: 'failed', text: result.text, badToken: result.failure === 'badToken', notGiven: false }
       }
     }),
   )

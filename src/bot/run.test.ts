@@ -91,6 +91,23 @@ describe('запуск бота (Р-23…Р-29)', () => {
     expect(messages(sent)[0]?.body).toMatchObject({ disable_notification: true, text: expect.stringContaining('<b>Давно не открывали</b>: Полка — с 20.07') })
   })
 
+  it('живых нет: токен не видит одно — со звуком, срез битый — тоже, «срез не отдаёт» — без (Р-48)', async () => {
+    const old = summaryFile(buildSummary(shelfSummary({ sessions: [], books: [] }, '2026-07-20'), {}, '2026-07-20'))
+    const quiet: FakeRepo = { files: { [old.path]: old.content } }
+    const cases: { pond: FakeRepo; silent: boolean; words: string }[] = [
+      { pond: { status: 404 }, silent: false, words: '<b>Пруд</b>\nтокен не видит репозиторий' },
+      { pond: { files: { [old.path]: '{' } }, silent: false, words: '<b>Пруд</b>\n' },
+      { pond: { files: {} }, silent: true, words: '<b>Пруд</b>\nсрез не отдаёт' },
+    ]
+    for (const { pond, silent, words } of cases) {
+      const { telegram, sent } = fakeTelegram()
+      const github = fakeGitHub({ [SHELF.dataRepo]: quiet, [POND.dataRepo]: pond })
+      await runBot(input(telegram, { fetch: github.fetch }))
+      expect(messages(sent)).toHaveLength(1)
+      expect(messages(sent)[0]?.body).toMatchObject({ disable_notification: silent, text: expect.stringContaining(words) })
+    }
+  })
+
   it('чат не личный — ничего не читается и не шлётся (Я-33, Р-25)', async () => {
     const { telegram, sent } = fakeTelegram({ type: 'group' })
     const github = fakeGitHub({ [SHELF.dataRepo]: WITH_SLICE })

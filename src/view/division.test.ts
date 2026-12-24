@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { App } from '../app/model.ts'
+import type { AppState } from '../reading/refresh.ts'
 import { buildSummary, summaryPeriods, type Metric, type Summary, type Value } from '../shared/core/summary.ts'
-import { divide, isNothingLive, placedBrief, type Division } from './division.ts'
+import { divide, isNothingLive, NOTHING_LIVE, nothingLiveText, placedBrief, unreadApps, type Division } from './division.ts'
 import { screenPeriod, type Choice } from './periods.ts'
 
 /** Всё выдуманное (Р-01). 23.12.2026 — среда. */
@@ -202,5 +203,52 @@ describe('строка группы и «ничего нет» (Р-45)', () => {
     const screen = screenPeriod('thisWeek', TODAY)
     expect(isNothingLive(divide([app('a', 1)], new Map(), screen))).toBe(false)
     expect(isNothingLive(divide([app('a', 1), app('b', 2)], new Map([['a', slice(TODAY, [n('k', 0)])]]), screen))).toBe(true)
+  })
+})
+
+describe('непрочитанное — не «ничего нет» (Р-48)', () => {
+  const zeros = app('zeros', 1, 'Луг')
+  const pond = app('pond', 3, 'Пруд')
+  const shelf = app('shelf', 2, 'Полка')
+  type States = Record<string, AppState['status']>
+
+  /** Фраза «Сводки»: у «Луга» срез с нулями, остальных ещё не видели; `null` — ещё читаются. */
+  function phrase(states: States, options: { noToken?: boolean; seen?: Summary | null } = {}): string | null {
+    const seen = options.seen === undefined ? slice(TODAY, [n('k', 0)]) : options.seen
+    const apps = [zeros, pond, shelf].filter((each) => each === zeros || each.id in states)
+    const division = divide(apps, new Map(seen ? [['zeros', seen]] : []), screenPeriod('thisWeek', TODAY))
+    const known = new Map(Object.entries(states).map(([id, status]) => [id, { status }]))
+    const unread = unreadApps(division.unseen, known, options.noToken ?? false)
+    return unread && nothingLiveText(division, unread)
+  }
+
+  it('не прочитались — названы в порядке человека', () => {
+    expect(phrase({ pond: 'noAccess', shelf: 'broken' })).toBe(
+      'За этот отрезок ничего нет ни в одном прочитанном приложении. Не прочитаны: Полка, Пруд.',
+    )
+    expect(phrase({ pond: 'offline' })).toBe('За этот отрезок ничего нет ни в одном прочитанном приложении. Не прочитаны: Пруд.')
+  })
+
+  it('не прочитанных нет — прежняя фраза', () => {
+    expect(phrase({})).toBe('За этот отрезок ни в одном приложении ничего нет.')
+  })
+
+  it('«срез не отдаёт» — не сбой: не назван', () => {
+    expect(phrase({ pond: 'none' })).toBe(NOTHING_LIVE)
+    expect(phrase({ pond: 'none', shelf: 'limit' })).toMatch(/Не прочитаны: Полка\.$/)
+  })
+
+  it('токен не вписан, срез ни разу не видели — не прочитано; с токеном — ещё читается', () => {
+    expect(phrase({ pond: 'fresh' }, { noToken: true })).toMatch(/Не прочитаны: Пруд\.$/)
+    expect(phrase({ pond: 'fresh' })).toBeNull()
+  })
+
+  it('не прочиталось, но прежний срез есть, — не назван', () => {
+    expect(phrase({ zeros: 'noAccess' })).toBe(NOTHING_LIVE)
+  })
+
+  it('никого не видели или живое есть — ни слова', () => {
+    expect(phrase({ zeros: 'noAccess', pond: 'noAccess' }, { seen: null })).toBe('')
+    expect(phrase({ pond: 'noAccess' }, { seen: slice(TODAY, [n('k', 1)]) })).toBe('')
   })
 })

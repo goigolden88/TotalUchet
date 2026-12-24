@@ -16,7 +16,7 @@ import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useTitle } from '../ui/useTitle.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem } from '../view/attention.ts'
 import { splitRows, type Block, type BlockRow } from '../view/block.ts'
-import { ASLEEP_TITLE, divide, EMPTY_TITLE, isNothingLive, NOTHING_LIVE, placedName, type Placed } from '../view/division.ts'
+import { ASLEEP_TITLE, divide, EMPTY_TITLE, nothingLiveText, placedName, unreadApps, type Placed } from '../view/division.ts'
 import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice } from '../view/periods.ts'
 import { BundleBlock } from './Bundles.tsx'
 import { Head } from './Head.tsx'
@@ -58,7 +58,8 @@ export function Summary() {
   const calling = apps ? calls(apps, latest, day) : null
   const division = divide(apps ?? [], latest, screen)
   // Чей-то первый срез ещё читается — «ничего нет» сказать рано.
-  const nothingLive = isNothingLive(division) && (reading === 0 || division.unseen.length === 0)
+  const unread = reading > 0 && division.unseen.length > 0 ? null : unreadApps(division.unseen, states, token === null)
+  const nothingLive = unread ? nothingLiveText(division, unread) : ''
 
   return (
     <>
@@ -152,7 +153,7 @@ export function Summary() {
             <BundleBlock key={bundle.id} bundle={bundle} screen={screen} apps={apps} states={states} archive={archive} />
           ))}
 
-          {nothingLive && <p className="muted period">{NOTHING_LIVE}</p>}
+          {nothingLive && <p className="muted period">{nothingLive}</p>}
           {division.live.map(({ app, block, beside }) => (
             <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} beside={beside} />
           ))}
