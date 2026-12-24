@@ -35,6 +35,7 @@ import { DEFAULT_LAST_DAY, LAST_DAYS, lastDayHint } from '../src/bot/schedule.ts
 import { copyFileName, OWN_NOT_SET } from '../src/reading/copy.ts'
 import { askHref, askYear, spanLabel } from '../src/ask/span.ts'
 import { config } from '../src/app/config.ts'
+import { CHANGES } from '../src/changes.ts'
 import { askFileName } from '../src/shared/core/ask.ts'
 import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
@@ -657,6 +658,10 @@ async function askAi() {
   check('«Спросить ИИ»: у снятого скачан только meta.json', blobs(WALLET).length === 1, `файлов: ${blobs(WALLET).length}`)
   check('«Спросить ИИ»: выбран «Итог года»', (await act(`return byText('button.chip', 'Итог года')?.getAttribute('aria-checked');`)) === 'true')
 
+  // Первая группа кнопок — период: у ядра появилось «Всё время» (Я-60), сюда оно не приходит.
+  const spans = await run(`[...document.querySelector('.ask [role=radiogroup]').querySelectorAll('.chip')].map((el) => el.textContent).join('|')`)
+  check('«Спросить ИИ»: периоды — год, 90 и 30 дней', spans === `Мой ${askYear(DAY)}|90 дней|30 дней`, String(spans))
+
   await act(`byText('button', 'Показать текст').click();`)
   await sleep(300)
   const year1 = await text()
@@ -695,6 +700,66 @@ async function askAi() {
   githubDown = false
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
+}
+
+/**
+ * После долгого перерыва (Я-59): непрочитанных обновлений много — одна строка
+ * со счётом, и «Сводка» видна под ней сразу. «Показать» раскрывает список,
+ * «Понятно» убирает блок насовсем.
+ */
+async function manyUpdates() {
+  const COUNT = `Обновлений: ${CHANGES.length}`
+  const LATEST = CHANGES.at(-1).lines[0]
+  const reload = async () => {
+    await send('Page.reload')
+    await sleep(1500)
+    await waitFor(`document.querySelector('.refresh button')?.disabled === false && document.body.innerText.includes('посчитано')`)
+  }
+  await run(`new Promise((resolve, reject) => {
+    const open = indexedDB.open(${JSON.stringify(config.dbName)})
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const base = open.result
+      const tx = base.transaction('settings', 'readwrite')
+      tx.objectStore('settings').put({ key: 'seenChanges', value: 0 })
+      tx.oncomplete = () => { base.close(); resolve(true) }
+      tx.onerror = () => reject(tx.error)
+    }
+  })`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await reload()
+
+  const many = await screen()
+  check('после перерыва — «Обновлений: N» строкой, без списка', has(many, COUNT) && !has(many, LATEST), line(many, 'Обновлений'))
+  check('после перерыва — блоки «Сводки» на том же экране', has(many, 'Зовут') && has(many, 'Эта неделя') && has(many, 'Чтение'))
+  const place = await act(`
+    const news = document.querySelector('section[aria-label="Что нового"]').getBoundingClientRect();
+    const calls = fold('Зовут').getBoundingClientRect();
+    return { news: Math.round(news.bottom), calls: Math.round(calls.top), window: innerHeight };
+  `)
+  check(
+    '320 px: «Зовут» — под строкой обновлений и в первом же окне, без прокрутки',
+    place !== null && place.news <= place.calls && place.calls < place.window,
+    JSON.stringify(place),
+  )
+  const sideways = `document.documentElement.scrollWidth - document.documentElement.clientWidth`
+  const over = await run(sideways)
+  check('320 px: строка обновлений — прокрутки вбок нет', over === 0, `лишних px: ${over}`)
+
+  await act(`byText('button', 'Показать').click();`)
+  await sleep(300)
+  const shown = await screen()
+  check('«Показать» раскрывает список', has(shown, LATEST) && has(shown, CHANGES[0].lines[0]) && !has(shown, COUNT))
+  const overShown = await run(sideways)
+  check('320 px: раскрытый список — прокрутки вбок нет', overShown === 0, `лишних px: ${overShown}`)
+
+  await act(`byText('button', 'Понятно').click();`)
+  await sleep(500)
+  const gone = (text) => !has(text, 'Обновлений:') && !has(text, LATEST) && has(text, 'Зовут')
+  check('«Понятно» убирает блок', gone(await screen()))
+  await reload()
+  check('«Понятно» — и после перезагрузки', gone(await screen()))
+  await send('Emulation.clearDeviceMetricsOverride')
 }
 
 // ─── Сценарий ──────────────────────────────────────────────────────────────
@@ -966,6 +1031,7 @@ async function scenario(profile) {
   await familyCopy()
   await comingBack()
   await askAi()
+  await manyUpdates()
 
   // Без связи с GitHub — последний увиденный с датой прочтения.
   githubDown = true

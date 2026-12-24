@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
+import { config } from '../src/app/config.ts'
 import { askHref } from '../src/ask/span.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
@@ -233,9 +234,24 @@ const BOT_SATURDAY = `
   }, 200);
 `
 
+/** Ни одно обновление не прочитано; «Сводка» узнаёт об этом, когда на неё возвращаются. */
+const UNREAD_CHANGES = `
+  const open = indexedDB.open(${JSON.stringify(config.dbName)});
+  open.onsuccess = () => {
+    const tx = open.result.transaction('settings', 'readwrite');
+    tx.objectStore('settings').put({ key: 'seenChanges', value: 0 });
+    tx.oncomplete = () => {
+      open.result.close();
+      location.hash = '/family';
+      setTimeout(() => { location.hash = '/'; }, 300);
+    };
+  };
+`
+
 /**
  * Экраны по порядку. `ready` — признак, что экран открылся; `then` — что
- * нажать после; `opened` — признак, что нажатое сработало. Без `apps` —
+ * нажать после; `opened` — признак, что нажатое сработало; `after` — что
+ * нажать, когда экран снят, чтобы следующие его не видели. Без `apps` —
  * до того, как приложения добавлены. `stale` — ещё и с «Лугом», давно
  * не открытым: такие экраны — последними, остальные его не видят. `longAgo` —
  * ещё и с «Рощей» и «Оврагом», не открытыми два месяца (Р-42), и «Ручьём»
@@ -246,6 +262,8 @@ const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
   { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
   { name: 'month', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `document.querySelector('.bar__fill')` },
+  // После перерыва (Я-59): обновления — одной строкой, «Сводка» под ней. За собой убирает «Понятно».
+  { name: 'updates', hash: '/', apps: true, ready: SUMMARY_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${SUMMARY_READY}`, after: `byText('button', 'Понятно').click();` },
   { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
   {
     name: 'family-add',
@@ -598,6 +616,7 @@ async function show(screen) {
   await shoot(screen.name, 'open', PHONE)
   await measureAll(screen.name, 'open')
   await foldBack()
+  if (screen.after) await act(screen.after)
 }
 
 /** Приложение — формой «Семьи». */
