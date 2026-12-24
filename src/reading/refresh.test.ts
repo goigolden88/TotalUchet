@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '../app/core.ts'
 import { seenId } from '../app/model.ts'
 import { buildSummary, summaryFile } from '../shared/core/summary.ts'
@@ -96,6 +96,75 @@ describe('обновление приложения — чтение и архи
     const state = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}).fetch, now })
     expect(state.status).toBe('noAccess')
     expect(await db.count('seen')).toBe(0)
+  })
+})
+
+describe('планы вперёд при чтении (Р-53)', () => {
+  const plan = (day: string, name = 'Вернуть книгу') => ({ key: name, name, when: day, link: '#/book/1' })
+  const sliceOn = (day: string, ahead?: ReturnType<typeof plan>[]) =>
+    buildSummary({ ...shelfSummary({ sessions: [], books: [] }, day), ...(ahead ? { ahead } : {}) }, {}, day)
+  const read = (content: string) => refreshApp(APP, TOKEN, { fetch: fakeGitHub({ [APP.dataRepo]: { files: { 'summary.json': content } } }).fetch, now })
+  const readDay = (day: string, ...ahead: ReturnType<typeof plan>[]) => read(summaryFile(sliceOn(day, ahead)).content)
+  const at = (day: string) => db.get('seen', seenId(APP.id, day))
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('новый день — у прежнего планов нет, у нового есть; остальное в записи то же', async () => {
+    const before = (await readDay('2026-09-23', plan('2026-10-05'))).seen!
+    expect(before.summary.ahead?.items).toHaveLength(1)
+    const state = await readDay('2026-09-24', plan('2026-10-05'))
+    expect(state.seen?.summary.ahead?.items).toEqual([plan('2026-10-05')])
+    expect(await at('2026-09-24')).toEqual(state.seen)
+    expect(await at('2026-09-23')).toEqual({ ...before, updatedAt: expect.any(String), summary: sliceOn('2026-09-23') })
+  })
+
+  it('тот же день ещё раз — планы новые, прежний день второй раз не переписан', async () => {
+    await readDay('2026-09-23', plan('2026-10-05'))
+    await readDay('2026-09-24', plan('2026-10-05'))
+    const once = await at('2026-09-23')
+    await readDay('2026-09-24', plan('2026-10-07', 'Дочитать'))
+    expect((await at('2026-09-24'))?.summary.ahead?.items).toEqual([plan('2026-10-07', 'Дочитать')])
+    expect(await at('2026-09-23')).toEqual(once)
+  })
+
+  it('тот же отпечаток ничего не вырезает (Р-11)', async () => {
+    const today = (await readDay('2026-09-24', plan('2026-10-05'))).seen!
+    // Приехал обменом с устройства на старой сборке.
+    const old = { ...today, id: seenId(APP.id, '2026-09-23'), computedOn: '2026-09-23', summary: sliceOn('2026-09-23', [plan('2026-10-05')]) }
+    await db.putRemote('seen', [old])
+    const again = await readDay('2026-09-24', plan('2026-10-05'))
+    expect(again.seen).toEqual({ ...today, updatedAt: expect.any(String), readAt: again.seen?.readAt })
+    expect(again.seen?.readAt).not.toBe(today.readAt)
+    expect(await at('2026-09-23')).toEqual(old)
+  })
+
+  it('кривой раздел — будто его нет, срез прочитан', async () => {
+    const state = await read(JSON.stringify({ ...sliceOn('2026-09-24'), ahead: 'x' }))
+    expect(state.status).toBe('fresh')
+    expect(state.seen?.summary).toEqual(sliceOn('2026-09-24'))
+  })
+
+  it('кривой план пропущен, соседний цел, срез прочитан', async () => {
+    const good = plan('2026-10-05')
+    const ahead = { items: [{ ...good, key: 'bad', when: 'скоро' }, good], rest: 0 }
+    const state = await read(JSON.stringify({ ...sliceOn('2026-09-24'), ahead }))
+    expect(state.status).toBe('fresh')
+    expect(state.seen?.summary).toEqual({ ...sliceOn('2026-09-24'), ahead: { items: [good], rest: 0 } })
+  })
+
+  it('вырезать не вышло — чтение удалось; уберётся при следующем новом дне', async () => {
+    await readDay('2026-09-22', plan('2026-10-05'))
+    const merge = vi.spyOn(db, 'merge').mockRejectedValueOnce(new Error('место кончилось'))
+    const state = await readDay('2026-09-23', plan('2026-10-05'))
+    expect(merge).toHaveBeenCalledTimes(1)
+    expect(state).toMatchObject({ status: 'fresh', text: '', seen: { computedOn: '2026-09-23' } })
+    expect((await at('2026-09-22'))?.summary.ahead).toBeDefined()
+
+    await readDay('2026-09-24', plan('2026-10-05'))
+    expect((await at('2026-09-22'))?.summary).toEqual(sliceOn('2026-09-22'))
+    expect((await at('2026-09-23'))?.summary).toEqual(sliceOn('2026-09-23'))
   })
 })
 

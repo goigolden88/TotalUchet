@@ -165,6 +165,19 @@ describe('чтение истории (Р-52)', () => {
     expect(one?.sha).toMatch(/^[0-9a-f]{40}$/)
   })
 
+  it('планы вперёд из прежних недель не берутся, если в архиве есть день позже (Р-53)', async () => {
+    const withPlan = (day: DateStr) => {
+      const ahead = [{ key: 'b', name: 'Вернуть книгу', when: addDays(day, 10), link: '#/book/1' }]
+      return buildSummary({ ...shelfSummary({ sessions: [], books: [] }, day), ahead }, {}, day)
+    }
+    await remember(APP.id, 'new', withPlan(TODAY), noon(TODAY))
+    const history = everyWeek(5).map((one, back) => ({ ...one, content: summaryFile(withPlan(addDays(weekBack(back), 1))).content }))
+    expect(await read(gitHubWith({ history }))).toEqual({ kind: 'done' })
+    const seen = await allSeen(APP.id)
+    expect(seen.length).toBeGreaterThan(3)
+    expect(seen.filter((one) => 'ahead' in one.summary).map((one) => one.computedOn)).toEqual([TODAY])
+  })
+
   it('пустая история и репозиторий без коммитов — не ошибка', async () => {
     expect(await read(gitHubWith({}))).toEqual({ kind: 'done' })
     expect(await read(gitHubWith({ files: null }))).toEqual({ kind: 'done' })
