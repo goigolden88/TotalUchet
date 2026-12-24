@@ -78,7 +78,7 @@ describe('сообщение бота — то же, что «Сводка» (Р
 
   it('приложения в порядке человека; ошибка одного — строкой в его блоке, остальные как обычно', () => {
     const html = text([
-      { app: POND, kind: 'failed', text: 'срез не отдаёт', badToken: false },
+      { app: POND, kind: 'failed', text: 'срез не отдаёт', badToken: false, notGiven: true },
       { app: SHELF, kind: 'read', summary: summaryOn('2026-09-27') },
     ])
     expect(html.indexOf('<b>Полка</b>\nпосчитано')).toBeLessThan(html.indexOf('<b>Пруд</b>\nсрез не отдаёт'))
@@ -90,7 +90,7 @@ describe('сообщение бота — то же, что «Сводка» (Р
   })
 
   it('ни одного среза — «Зовут» молчит', () => {
-    expect(text([{ app: SHELF, kind: 'failed', text: 'срез не отдаёт', badToken: false }])).not.toContain('Зовут')
+    expect(text([{ app: SHELF, kind: 'failed', text: 'срез не отдаёт', badToken: false, notGiven: true }])).not.toContain('Зовут')
   })
 
   it('срез старше недели — «Давно не открывали» с днём, не соседняя неделя (Р-45)', () => {
@@ -207,8 +207,40 @@ describe('живые — блоками, остальные — одной ст�
   })
 
   it('ни одного среза не прочитано — со звуком: это поломка, а не тихая неделя', () => {
-    const parts = botMessage(input([{ app: SHELF, kind: 'failed', text: 'нет связи', badToken: false }]))
+    const parts = botMessage(input([{ app: SHELF, kind: 'failed', text: 'нет связи', badToken: false, notGiven: false }]))
     expect(parts.map((part) => part.silent)).toEqual([false])
+  })
+
+  describe('живых нет: без звука — только когда не прочитанных нет (Р-48)', () => {
+    const empty: AppRead = { app: app(1, 'Ручей'), kind: 'read', summary: zeros() }
+    const asleep: AppRead = { app: app(2, 'Луг'), kind: 'read', summary: quiet('2026-08-20') }
+    const live: AppRead = { app: app(3, 'Полка'), kind: 'read', summary: quiet('2026-09-27') }
+    const notGiven: AppRead = { app: app(4, 'Пруд'), kind: 'failed', text: 'срез не отдаёт', badToken: false, notGiven: true }
+    const failed: AppRead = { app: app(5, 'Роща'), kind: 'failed', text: 'токен не видит репозиторий', badToken: false, notGiven: false }
+    const badToken: AppRead = { ...failed, text: 'токен не принят', badToken: true }
+    const silent = (...reads: AppRead[]) => botMessage(input(reads)).map((part) => part.silent)
+
+    it('все прочитаны или срез не отдают — без звука', () => {
+      expect(silent(empty, asleep)).toEqual([true])
+      expect(silent(empty, asleep, notGiven)).toEqual([true])
+    })
+
+    it('хоть одно не прочиталось — со звуком, причина в тексте', () => {
+      expect(silent(empty, asleep, failed)).toEqual([false])
+      expect(silent(empty, notGiven, badToken)).toEqual([false])
+      expect(text([empty, failed])).toContain('<b>Роща</b>\nтокен не видит репозиторий')
+    })
+
+    it('не прочиталось ни одно — со звуком; срез не отдаёт ни одно — тоже: сказать «ничего нет» не из чего (Я-21)', () => {
+      expect(silent(failed)).toEqual([false])
+      expect(silent(badToken)).toEqual([false])
+      expect(silent(notGiven)).toEqual([false])
+    })
+
+    it('живое есть — со звуком, прочитаны остальные или нет', () => {
+      expect(silent(live, empty)).toEqual([false])
+      expect(silent(live, failed)).toEqual([false])
+    })
   })
 
   it('идущая неделя — рядом прошлая, теми же словами, что на экране', () => {
@@ -268,8 +300,8 @@ describe('списки названий — снаружи цитаты (Я-43, 
 describe('токен бота (Р-29)', () => {
   it('401 у всех — одна строка наверху вместо блоков', () => {
     const html = text([
-      { app: SHELF, kind: 'failed', text: 'токен не принят', badToken: true },
-      { app: POND, kind: 'failed', text: 'токен не принят', badToken: true },
+      { app: SHELF, kind: 'failed', text: 'токен не принят', badToken: true, notGiven: false },
+      { app: POND, kind: 'failed', text: 'токен не принят', badToken: true, notGiven: false },
     ])
     expect(html).toContain(`Токен бота не принят — истёк или отозван. Выпусти новый и впиши в секрет ${READ_TOKEN_SECRET}.`)
     expect(html).not.toContain('<b>Полка</b>')
@@ -277,7 +309,7 @@ describe('токен бота (Р-29)', () => {
 
   it('401 у одного — строкой в его блоке', () => {
     const html = text([
-      { app: SHELF, kind: 'failed', text: 'токен не принят', badToken: true },
+      { app: SHELF, kind: 'failed', text: 'токен не принят', badToken: true, notGiven: false },
       { app: POND, kind: 'read', summary: summaryOn('2026-09-27') },
     ])
     expect(html).not.toContain('Токен бота не принят')

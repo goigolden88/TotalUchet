@@ -27,7 +27,7 @@ import { build, preview } from 'vite'
 import { askHref } from '../src/ask/span.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
-import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
+import { buildSummary, SUMMARY_PATH, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { STALE_TITLE } from '../src/view/attention.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE, NOTHING_LIVE } from '../src/view/division.ts'
@@ -82,6 +82,8 @@ const MEADOW = 'someone/meadow-data'
 const GROVE = 'someone/grove-data'
 const RAVINE = 'someone/ravine-data'
 const BROOK = 'someone/brook-data'
+const POOL = 'someone/pool-data'
+const BACKWATER = 'someone/backwater-data'
 
 /** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой. */
 function shelfFiles() {
@@ -199,6 +201,9 @@ const github = fakeGitHub({
   [GROVE]: longAgoFiles('grove', 57, GROVE_CALLS),
   [RAVINE]: longAgoFiles('ravine', 59, []),
   [BROOK]: brookFiles(),
+  // Срез битый, а не репозитория нет: ответ 404 браузер счёл бы ошибкой страницы.
+  [POOL]: { files: { [SUMMARY_PATH]: '{' } },
+  [BACKWATER]: { files: { [SUMMARY_PATH]: '{' } },
 })
 
 // ─── Экраны ────────────────────────────────────────────────────────────────
@@ -222,7 +227,8 @@ const says = (words) => `document.querySelector('#root').innerText.includes(${JS
  * до того, как приложения добавлены. `stale` — ещё и с «Лугом», давно
  * не открытым: такие экраны — последними, остальные его не видят. `longAgo` —
  * ещё и с «Рощей» и «Оврагом», не открытыми два месяца (Р-42), и «Ручьём»
- * с одними нулями (Р-45); `onlyLongAgo` — только с ними.
+ * с одними нулями (Р-45); `onlyLongAgo` — только с ними; `unread` — с ними
+ * и двумя непрочитанными (Р-48).
  */
 const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -265,6 +271,8 @@ const SCREENS = [
   // Последними: свежие приложения убраны из «Семьи», остались только давние — живых нет.
   { name: 'calls-unknown', hash: '/', apps: true, onlyLongAgo: true, ready: ASLEEP_READY, then: choose('thisWeek'), opened: says('Не известно: приложения давно не открывали') },
   { name: 'no-live', hash: '/', apps: true, onlyLongAgo: true, ready: ASLEEP_READY, then: choose('thisMonth'), opened: says(NOTHING_LIVE) },
+  // Самым последним: к давним добавлены два с битым срезом — не прочитаны, названы в той же строке (Р-48).
+  { name: 'no-live-unread', hash: '/', apps: true, unread: true, ready: ASLEEP_READY, then: choose('thisMonth'), opened: says('Не прочитаны: Омут, Дальний затон.') },
 ]
 
 const wanted = process.argv[2] ?? ''
@@ -656,21 +664,26 @@ async function takeAll() {
   const rest = chosen.filter((each) => each.apps)
   if (rest.length === 0) return
   await addData()
-  for (const screen of rest.filter((each) => !each.stale && !each.longAgo && !each.onlyLongAgo)) await show(screen)
+  for (const screen of rest.filter((each) => !each.stale && !each.longAgo && !each.onlyLongAgo && !each.unread)) await show(screen)
   const stale = rest.filter((each) => each.stale)
   const longAgo = rest.filter((each) => each.longAgo)
   const onlyLongAgo = rest.filter((each) => each.onlyLongAgo)
-  if (stale.length + longAgo.length + onlyLongAgo.length === 0) return
+  const unread = rest.filter((each) => each.unread)
+  if (stale.length + longAgo.length + onlyLongAgo.length + unread.length === 0) return
   await addApp('Луг', MEADOW, 'https://example.org/meadow/')
   for (const screen of stale) await show(screen)
-  if (longAgo.length + onlyLongAgo.length === 0) return
+  if (longAgo.length + onlyLongAgo.length + unread.length === 0) return
   await addApp('Роща', GROVE, 'https://example.org/grove/')
   await addApp('Овраг', RAVINE, 'https://example.org/ravine/')
   await addApp('Ручей', BROOK, 'https://example.org/brook/')
   for (const screen of longAgo) await show(screen)
-  if (onlyLongAgo.length === 0) return
+  if (onlyLongAgo.length + unread.length === 0) return
   for (const name of ['Полка', 'Пруд', 'Луг']) await dropApp(name)
   for (const screen of onlyLongAgo) await show(screen)
+  if (unread.length === 0) return
+  await addApp('Омут', POOL, 'https://example.org/pool/')
+  await addApp('Дальний затон', BACKWATER, 'https://example.org/backwater/')
+  for (const screen of unread) await show(screen)
 }
 
 // ─── Запуск ────────────────────────────────────────────────────────────────

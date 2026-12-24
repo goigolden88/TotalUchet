@@ -9,6 +9,7 @@
 
 import { ordered } from '../app/apps.ts'
 import type { App } from '../app/model.ts'
+import type { AppState } from '../reading/refresh.ts'
 import type { DateStr } from '../shared/core/dates.ts'
 import type { Summary } from '../shared/core/summary.ts'
 import { appBlock, hasLiveRow, type Block } from './block.ts'
@@ -21,7 +22,7 @@ export const EMPTY_TITLE = 'Без записей за этот отрезок'
 /** Приложения, у чьего среза этого отрезка нет. */
 export const ASLEEP_TITLE = 'Давно не открывали'
 
-/** Живых нет ни одного. */
+/** Живых нет ни одного, и не прочитанных нет. */
 export const NOTHING_LIVE = 'За этот отрезок ни в одном приложении ничего нет.'
 
 /**
@@ -88,6 +89,32 @@ function withIllness(live: readonly Placed[], latest: ReadonlyMap<string, Summar
 /** Сказать «ничего нет» есть из чего: живых нет, а хоть один срез увиден (Я-21). */
 export function isNothingLive({ live, empty, asleep }: Division): boolean {
   return live.length === 0 && empty.length + asleep.length > 0
+}
+
+/**
+ * Чьи срезы не прочитались — из тех, кого ещё не видели (Р-48); `null` — чей-то
+ * ещё читается. «Срез не отдаёт» — дело приложения, не сбой. `fresh` без среза —
+ * его ещё не читали; `noToken` — токен не вписан, и читать не будут.
+ */
+export function unreadApps(
+  unseen: readonly App[],
+  states: ReadonlyMap<string, Pick<AppState, 'status'>>,
+  noToken: boolean,
+): App[] | null {
+  const unread: App[] = []
+  for (const app of unseen) {
+    const status = states.get(app.id)?.status
+    if (status === undefined || (status === 'fresh' && !noToken)) return null
+    if (status !== 'none') unread.push(app)
+  }
+  return unread
+}
+
+/** Слова «ничего нет» — только о прочитанных: остальные названы (Р-48). Сказать нечего — пусто. */
+export function nothingLiveText(division: Division, unread: readonly App[]): string {
+  if (!isNothingLive(division)) return ''
+  if (unread.length === 0) return NOTHING_LIVE
+  return `За этот отрезок ничего нет ни в одном прочитанном приложении. Не прочитаны: ${unread.map((app) => app.name).join(', ')}.`
 }
 
 /** «Полка», у спящего — «Полка — с 20.10». */
