@@ -99,6 +99,91 @@ describe('деление приложений на отрезке (Р-45)', () =
   })
 })
 
+describe('дни болезни — строкой у остальных живых (Р-47)', () => {
+  const ill = (amount: number): Metric => ({ key: 'illness.days', label: 'Дни болезни', value: { n: amount, unit: 'days' }, basis: 'по записям' })
+  const other = n('k', 5)
+
+  /** Строка у каждого живого — по id; хозяин — «Луг» (`owner`), первый по порядку. */
+  function besides(owner: Summary, choice: Choice = 'thisWeek', today = TODAY): Record<string, string> {
+    const apps = [app('owner', 1, 'Луг'), app('a', 2), app('b', 3)]
+    const latest = new Map([['owner', owner], ['a', slice(today, [other])], ['b', slice(today, [other])]])
+    return besidesOf(divide(apps, latest, screenPeriod(choice, today)))
+  }
+  const besidesOf = ({ live }: Division) => Object.fromEntries(live.map((each) => [each.app.id, each.beside]))
+
+  it('больше нуля — у всех живых слова и числа хозяина с прошлым; у самого хозяина строки нет', () => {
+    const line = 'Дни болезни: 3 дня · за всю прошлую — 2 дня («Луг»)'
+    expect(besides(slice(TODAY, [other, ill(3)], [ill(2)]))).toEqual({ owner: '', a: line, b: line })
+  })
+
+  it('на четырёх отрезках: у месяца «за весь прошлый», у закончившихся прошлого рядом нет', () => {
+    const summary = slice(TODAY, [ill(3)], [ill(2)])
+    expect(besides(summary, 'thisMonth').a).toBe('Дни болезни: 3 дня · за весь прошлый — 2 дня («Луг»)')
+    expect(besides(summary, 'lastWeek').a).toBe('Дни болезни: 2 дня («Луг»)')
+    expect(besides(summary, 'lastMonth').a).toBe('Дни болезни: 2 дня («Луг»)')
+  })
+
+  it('ноль, а на прошлой болел — строка есть; ноль и там, и там — нет', () => {
+    expect(besides(slice(TODAY, [ill(0)], [ill(3)])).a).toBe('Дни болезни: 0 дней · за всю прошлую — 3 дня («Луг»)')
+    expect(besides(slice(TODAY, [other, ill(0)], [ill(0)]))).toEqual({ owner: '', a: '', b: '' })
+    expect(besides(slice(TODAY, [other, ill(0)], [ill(3)]), 'thisWeek').owner).toBe('')
+  })
+
+  it('«не известно», строки нет, отрезок «не известно» целиком — ни слова', () => {
+    const unknown: Metric = { ...ill(0), value: { unknown: 'no-data', text: 'записей нет' } }
+    expect(besides(slice(TODAY, [other, unknown], [ill(3)]))).toEqual({ owner: '', a: '', b: '' })
+    expect(besides(slice(TODAY, [other], [ill(3)]))).toEqual({ owner: '', a: '', b: '' })
+    const summary = slice(TODAY, [ill(3)])
+    const periods = summary.periods.map((period) => ({ ...period, metrics: { unknown: 'no-data', text: 'записей нет' } }))
+    expect(besides({ ...summary, periods })).toEqual({ a: '', b: '' })
+  })
+
+  it('хозяин спит или его среза не видели — ни слова', () => {
+    expect(besides(slice('2026-11-20', [ill(3)]))).toEqual({ a: '', b: '' })
+    const division = divide([app('owner', 1), app('a', 2)], new Map([['a', slice(TODAY, [other])]]), screenPeriod('thisWeek', TODAY))
+    expect(besidesOf(division)).toEqual({ a: '' })
+  })
+
+  it('у пустых и спящих строки нет', () => {
+    const apps = [app('owner', 1), app('zeros', 2), app('sleepy', 3)]
+    const latest = new Map([['owner', slice(TODAY, [ill(3)])], ['zeros', slice(TODAY, [n('k', 0)])], ['sleepy', slice('2026-10-20', [other])]])
+    const { empty, asleep } = divide(apps, latest, screenPeriod('thisWeek', TODAY))
+    expect([...empty, ...asleep].map((each) => [each.app.id, each.beside])).toEqual([['zeros', ''], ['sleepy', '']])
+  })
+
+  it('двое отдают строку — берётся первый в порядке человека; у первого показать нечего — следующий', () => {
+    const apps = [app('second', 2, 'Пруд'), app('first', 1, 'Луг'), app('a', 3)]
+    const divided = (first: number) =>
+      besidesOf(
+        divide(
+          apps,
+          new Map([['second', slice(TODAY, [ill(4)])], ['first', slice(TODAY, [other, ill(first)])], ['a', slice(TODAY, [other])]]),
+          screenPeriod('lastWeek', TODAY),
+        ),
+      )
+    expect(divided(3)).toEqual({ first: '', second: 'Дни болезни: 3 дня («Луг»)', a: 'Дни болезни: 3 дня («Луг»)' })
+    expect(divided(0)).toEqual({ first: 'Дни болезни: 4 дня («Пруд»)', second: '', a: 'Дни болезни: 4 дня («Пруд»)' })
+  })
+
+  it('хозяин отстаёт — назван день, по который верны его числа; досчитан — дня нет', () => {
+    // Идёт: срез вчерашний. 21.12.2026 — понедельник, неделя 14–20.12 закончилась.
+    expect(besides(slice('2026-12-22', [ill(3)], [ill(0)])).a).toBe('Дни болезни: 3 дня · за всю прошлую — 0 дней («Луг», по 22.12)')
+    const monday = '2026-12-21'
+    expect(besides(slice('2026-12-16', [ill(3)]), 'lastWeek', monday).a).toBe('Дни болезни: 3 дня («Луг», по 16.12)')
+    expect(besides(slice('2026-12-20', [ill(3)]), 'lastWeek', monday).a).toBe('Дни болезни: 3 дня («Луг», по 20.12)')
+    expect(besides(slice(monday, [ill(3)]), 'lastWeek', monday).a).toBe('Дни болезни: 3 дня («Луг»)')
+  })
+
+  it('данные хозяина короче отрезка — день из `through`; `through` нет — день расчёта', () => {
+    const summary = slice(TODAY, [ill(3)])
+    const cut = { ...summary, periods: summary.periods.map((period) => (period.to === '2026-12-20' ? { ...period, through: '2026-12-17' } : period)) }
+    expect(besides(cut, 'lastWeek').a).toBe('Дни болезни: 3 дня («Луг», по 17.12)')
+    const behind = slice('2026-12-22', [ill(3)], [])
+    const silent = { ...behind, periods: behind.periods.map((period) => ({ ...period, through: null })) }
+    expect(besides(silent).a).toBe('Дни болезни: 3 дня («Луг», по 22.12)')
+  })
+})
+
 describe('строка группы и «ничего нет» (Р-45)', () => {
   it('у спящих — день расчёта, другого года — с годом; у пустых — имена', () => {
     const apps = [app('a', 1, 'Полка'), app('b', 2, 'Пруд'), app('c', 3, 'Луг'), app('d', 4, 'Роща')]

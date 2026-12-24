@@ -107,8 +107,14 @@ function shelfFiles() {
   return { files: { ...slice.files, 'books/undated.json': shelf, ...Object.fromEntries(read) } }
 }
 
-/** «Пруд»: счёт, минуты по группам — одна с точкой в названии (Р-43) — и траты одной валюты: строки с полосами (Р-35, Р-38). */
+/**
+ * «Пруд»: счёт, минуты по группам — одна с точкой в названии (Р-43) — и траты
+ * одной валюты: строки с полосами (Р-35, Р-38). Дни болезни — его же: они
+ * стоят строкой у остальных живых (Р-47).
+ */
 function pondFiles() {
+  /** По местам отрезков среза: прошлая и идущая неделя, прошлый и идущий месяц. */
+  const illness = [2, 3, 1, 5]
   const time = [
     ['pond.total', 'Всего у пруда', 420],
     ['pond.group.morning', 'Утром у пруда', 120],
@@ -121,7 +127,7 @@ function pondFiles() {
     ['pond.spend.bait', 'Наживка', 30_000],
     ['pond.spend.ticket', 'Пропуск к пруду', 60_000],
   ]
-  const periods = summaryPeriods(DAY).map((period) => {
+  const periods = summaryPeriods(DAY).map((period, index) => {
     const times = period.grain === 'week' ? 1 : 4
     return {
       ...period,
@@ -131,6 +137,7 @@ function pondFiles() {
         { key: 'pond.fish', label: 'Улов', value: { unknown: 'no-data', text: 'улов не записывали' }, basis: 'по записям улова' },
         ...time.map(([key, label, n]) => ({ key, label, value: { n: n * times, unit: 'minutes' }, basis: 'по записям прогулок' })),
         ...money.map(([key, label, amount]) => ({ key, label, value: { money: amount * times, currency: 'RUB' }, basis: 'по чекам' })),
+        { key: 'illness.days', label: 'Дни болезни', value: { n: illness[index], unit: 'days' }, basis: 'по записям здоровья' },
       ],
     }
   })
@@ -219,7 +226,7 @@ const says = (words) => `document.querySelector('#root').innerText.includes(${JS
  */
 const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
-  { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill')` },
+  { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
   { name: 'month', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `document.querySelector('.bar__fill')` },
   { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
   {
