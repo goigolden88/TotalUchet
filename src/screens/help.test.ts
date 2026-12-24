@@ -3,7 +3,7 @@ import { helpSections } from './help.ts'
 import helpSource from './help.ts?raw'
 import screenSource from './Help.tsx?raw'
 import { PERIOD_TITLE } from '../view/periods.ts'
-import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
+import { FAMILY_TAB, LINE_TAB } from './tabs.ts'
 
 /** Исходники приложения и ядра текстом — без тестов и без самой справки. */
 const SOURCES = import.meta.glob<string>(['/src/**/*.{ts,tsx}', '!/src/**/*.test.ts', '!/src/screens/help.ts'], {
@@ -41,9 +41,9 @@ describe('справка', () => {
   it('по разделу на экран, о данных и «если что-то не так»; ключи разные', () => {
     const sections = helpSections(TITLE)
     expect(sections.map((section) => section.title)).toEqual([
-      SUMMARY_TAB.name,
-      'Как было',
+      LINE_TAB.name,
       PERIOD_TITLE,
+      'Как было',
       FAMILY_TAB.name,
       'Связки',
       'Спросить ИИ',

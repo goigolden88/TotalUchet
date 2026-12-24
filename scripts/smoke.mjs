@@ -40,8 +40,9 @@ import { askFileName } from '../src/shared/core/ask.ts'
 import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
-import { CHOICES, findPeriod, periodFrom, periodHref, periodTitle, screenPeriod } from '../src/view/periods.ts'
+import { CHOICES, findPeriod, oldBookmark, periodFrom, periodHref, periodTitle, screenPeriod } from '../src/view/periods.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE } from '../src/view/division.ts'
+import { dayWords, NEAREST_PLANS } from '../src/view/line.ts'
 import { HOLE } from '../src/view/past.ts'
 import { formatValue, shortDate } from '../src/view/values.ts'
 
@@ -216,7 +217,7 @@ const HELPERS = `
     document.querySelector('input[name=title]').closest('form').querySelector('button[type=submit]').click();
   const startsWith = (tag, prefix) =>
     [...document.querySelectorAll(tag)].find((el) => el.textContent.trim().startsWith(prefix));
-  // Свёрнутый блок по заголовку: у «Сводки» и «Семьи» приложения — блоками Fold.
+  // Свёрнутый блок по заголовку: у «Экрана периода» и «Семьи» приложения — блоками Fold.
   const fold = (title) =>
     [...document.querySelectorAll('section.block')].find((el) => el.querySelector('.fold__btn')?.textContent === title);
 `
@@ -258,6 +259,18 @@ async function waitFor(expression, ms = 10_000) {
   return false
 }
 
+/** «Линия»: проход чтения кончился, узлы прошлого собраны. */
+const LINE_READY = `document.querySelector('.refresh button')?.disabled === false && document.querySelector('.line__past')`
+
+/** «Экран периода» одного из четырёх нынешних отрезков — по его адресу. */
+async function openPeriod(id) {
+  await go(oldBookmark(id, DAY))
+  await waitFor(`document.querySelector('.period-view section.block')`)
+}
+
+/** Узел «Линии» по имени для чтения с экрана. */
+const nodeLink = (title) => `document.querySelector(${JSON.stringify(`a.line__link[aria-label="${title}"]`)})`
+
 /** Сеть вкл/выкл — для проверки работы из кеша service worker. */
 async function offline(on) {
   await send('Network.enable')
@@ -292,7 +305,16 @@ const LISTS = [
   { key: 'shelf.next', label: 'Что почитать', names: [], link: '/next', basis: 'в «прочитать» пусто' },
 ]
 
-/** Срез «Полки» на сегодня: по сеансу в каждом из четырёх отрезков и списки названий. */
+/** Выдуманные планы «Полки» (Р-55), ближние первыми: ссылка на запись, без ссылки, длинное название, два дальних. */
+const PLANS = [
+  [1, 'Вернуть книги', '/books/1'],
+  [10, 'Книжная ярмарка', ''],
+  [20, 'Встреча книжного клуба у дальнего стола', '/club'],
+  [60, 'Открытие читального зала', '/hall'],
+  [90, 'Обмен книгами', '/swap'],
+].map(([days, name, link]) => ({ key: name, name, when: addDays(DAY, days), link }))
+
+/** Срез «Полки» на сегодня: по сеансу в каждом из четырёх отрезков, списки названий и планы. */
 const SLICE = (() => {
   const at = `${DAY}T08:00:00.000Z`
   const sessions = [
@@ -301,7 +323,7 @@ const SLICE = (() => {
     { id: 's3', updatedAt: at, date: `${addMonths(monthOf(DAY), -1)}-03`, bookId: 'b', minutes: 130 },
   ]
   const books = [{ id: 'b', updatedAt: at, title: 'Книга', addedOn: null }]
-  return buildSummary({ ...shelfSummary({ sessions, books }, DAY), lists: LISTS }, { sessions, books }, DAY)
+  return buildSummary({ ...shelfSummary({ sessions, books }, DAY), lists: LISTS, ahead: PLANS }, { sessions, books }, DAY)
 })()
 
 const FILE = summaryFile(SLICE)
@@ -460,7 +482,7 @@ async function addApp(name, repo, site) {
   await sleep(500)
 }
 
-/** Что «Сводка» должна показать строкой «Чтение» на отрезке — теми же функциями показа. */
+/** Что «Экран периода» должен показать строкой «Чтение» на отрезке — теми же функциями показа. */
 function expectedReading(choice) {
   const view = findPeriod(SLICE, screenPeriod(choice, DAY))
   if (!view.found) return view.text
@@ -471,7 +493,7 @@ function expectedReading(choice) {
 
 /**
  * «Настройки» → «Телеграм-бот» (Р-28): список скачивается файлом, в нём
- * приложения, название и адрес «Сводки» — ни токена, ни срезов, ни связок.
+ * приложения, название и адрес «Линии» — ни токена, ни срезов, ни связок.
  * Разбирается той же функцией, что у бота. По какой день собирать неделю
  * (Р-44): выбрана суббота — подсказка про воскресенье, в файле суббота.
  * Напоминание скачать заново стоит, пока нужный список отличается
@@ -548,7 +570,7 @@ async function botList() {
   check('«Телеграм-бот»: bot.json скачан и читается ботом', parsed.ok, parsed.ok ? '' : parsed.problem)
   if (parsed.ok) {
     check(
-      '«Телеграм-бот»: в списке — приложения в порядке человека, название, адрес «Сводки»',
+      '«Телеграм-бот»: в списке — приложения в порядке человека, название, адрес «Линии»',
       // «Пруд» к этому шагу убран сценарием связок: убранного в списке нет.
       parsed.list.apps.map((app) => app.name).join(',') === 'Полка,Грядка,Опечатка в имени' &&
         parsed.list.title === DEFAULT_TITLE &&
@@ -627,7 +649,7 @@ async function familyCopy() {
 }
 
 /**
- * «Спросить ИИ» (Р-41): со «Сводки» на «Мой ГГГГ», записи «Полки» в тексте
+ * «Спросить ИИ» (Р-41): с «Линии» на «Мой ГГГГ», записи «Полки» в тексте
  * с названием книги вместо `id`; деньги сняты и не качаются, пока не включены;
  * выбор помнится; без связи — причина, а не вечное «Читаю».
  */
@@ -649,7 +671,10 @@ async function askAi() {
   await addApp('Кошелёк', WALLET, 'https://example.org/wallet/')
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
-  check('«Сводка»: «Спросить ИИ» — «Мой ГГГГ» и «За 90 дней»', has(await act(`return fold('Спросить ИИ')?.innerText ?? '';`), `За ${spanLabel('quarter', DAY)}`))
+  check('«Линия»: «Спросить ИИ» при первом показе свёрнут', (await act(`return byText('button', 'Спросить ИИ').getAttribute('aria-expanded');`)) === 'false')
+  await act(`byText('button', 'Спросить ИИ').click();`)
+  await sleep(300)
+  check('«Линия»: «Спросить ИИ» — «Мой ГГГГ» и «За 90 дней»',has(await act(`return fold('Спросить ИИ')?.innerText ?? '';`), `За ${spanLabel('quarter', DAY)}`))
   await act(`byText('a', ${JSON.stringify(year)}).click();`)
   await sleep(500)
   check('«Мой ГГГГ» — на экран «Спросить ИИ»', (await run('location.hash')) === `#${askHref('year')}`, String(await run('location.hash')))
@@ -712,7 +737,7 @@ async function askAi() {
 
 /**
  * После долгого перерыва (Я-59): непрочитанных обновлений много — одна строка
- * со счётом, и «Сводка» видна под ней сразу. «Показать» раскрывает список,
+ * со счётом, и «Линия» видна под ней сразу. «Показать» раскрывает список,
  * «Понятно» убирает блок насовсем.
  */
 async function manyUpdates() {
@@ -721,7 +746,7 @@ async function manyUpdates() {
   const reload = async () => {
     await send('Page.reload')
     await sleep(1500)
-    await waitFor(`document.querySelector('.refresh button')?.disabled === false && document.body.innerText.includes('посчитано')`)
+    await waitFor(LINE_READY)
   }
   await run(`new Promise((resolve, reject) => {
     const open = indexedDB.open(${JSON.stringify(config.dbName)})
@@ -739,7 +764,7 @@ async function manyUpdates() {
 
   const many = await screen()
   check('после перерыва — «Обновлений: N» строкой, без списка', has(many, COUNT) && !has(many, LATEST), line(many, 'Обновлений'))
-  check('после перерыва — блоки «Сводки» на том же экране', has(many, 'Зовут') && has(many, 'Эта неделя') && has(many, 'Чтение'))
+  check('после перерыва — «Линия» на том же экране',has(many, 'Зовут') && has(many, 'Эта неделя') && has(many, 'Чтение'))
   const place = await act(`
     const news = document.querySelector('section[aria-label="Что нового"]').getBoundingClientRect();
     const calls = fold('Зовут').getBoundingClientRect();
@@ -787,10 +812,12 @@ async function scenario(profile) {
   await send('Page.navigate', { url: APP })
   await sleep(2000)
 
-  // ── «Сводка»: шапка с названием, вкладки, место будущей сводки.
+  // ── «Линия»: шапка с названием, вкладки, заглушка вместо пустой ленты.
   const start = await screen()
-  check('«Сводка» открылась с названием по умолчанию', has(start, DEFAULT_TITLE), start.replace(/\s+/g, ' ').slice(0, 80))
-  check('вкладки «Сводка» и «Семья»', has(start, 'Сводка') && has(start, 'Семья'))
+  check('«Линия» открылась с названием по умолчанию', has(start, DEFAULT_TITLE), start.replace(/\s+/g, ' ').slice(0, 80))
+  const tabs = await run(`[...document.querySelectorAll('nav.tabs a')].map((el) => el.textContent + el.getAttribute('href')).join('|')`)
+  check('вкладки «Линия» и «Семья», «Сводки» нет', tabs === 'Линия#/|Семья#/family' && !has(start, 'Сводка'), String(tabs))
+  check('приложений нет — заглушка, ни «Сейчас», ни «Прошлое»', has(start, 'Приложений пока нет') && !has(start, 'Сейчас ·') && !has(start, 'Прошлое'))
   check('свежей установке «Что нового» не показано', !has(start, 'Что нового'))
   check('без токена — «не настроено» со ссылкой в «Синхронизацию»', has(start, 'нет токена') && has(start, '«Синхронизация»') && !has(start, 'токена чтения'), line(start, 'токен'))
   check('заголовок вкладки — название', (await run('document.title')) === DEFAULT_TITLE)
@@ -801,9 +828,18 @@ async function scenario(profile) {
   const family = await screen()
   check('«Семья» открылась вкладкой, приложений нет', has(family, 'Приложений пока нет'), line(family, 'приложени'))
 
-  // ── Незнакомый адрес — на «Сводку».
+  // ── Незнакомый адрес — на «Линию». Закладка на отрезок «Сводки» — на его экран, заменой (Р-55).
   await go('/nowhere')
-  check('незнакомый адрес ведёт на «Сводку»', (await run('location.hash')) === '#/')
+  check('незнакомый адрес ведёт на «Линию»', (await run('location.hash')) === '#/')
+  for (const { id, label } of CHOICES) {
+    const steps = await run('history.length')
+    await go(`/?period=${id}`)
+    const at = await run('location.hash')
+    check(`старая закладка «${label}» — на экран этого отрезка, заменой`, at === `#${oldBookmark(id, DAY)}` && (await run('history.length')) === steps + 1, String(at))
+  }
+  await go('/?period=nextYear')
+  check('закладка с незнакомым отрезком — просто «Линия»', (await run(`Boolean(document.querySelector('.line-view'))`)) === true)
+  await go('/')
 
   // ── «Справка» знаком «?» в шапке; разделы свёрнуты; «Назад» — откуда пришёл.
   await act(`document.querySelector('a.gear[href="#/help"]').click();`)
@@ -822,7 +858,7 @@ async function scenario(profile) {
   check('«Справка» после перезагрузки', (await run('location.hash')) === '#/help' && has(await screen(), 'Если что-то не так'))
   await run('history.back()')
   await sleep(700)
-  check('«Назад» из «Справки» — на «Сводку»', (await run('location.hash')) === '#/')
+  check('«Назад» из «Справки» — на «Линию»', (await run('location.hash')) === '#/')
   await act(`document.querySelector('nav.tabs a[href="#/family"]').click();`)
   await sleep(700)
   check('«?» есть и в шапке «Семьи»', (await run(`Boolean(document.querySelector('a.gear[href="#/help"]'))`)) === true)
@@ -841,7 +877,7 @@ async function scenario(profile) {
   check('своё название — в заголовке вкладки', (await run('document.title')) === 'Моя неделя')
   await go('/')
   const renamed = await screen()
-  check('своё название — в шапке «Сводки»', has(renamed, 'Моя неделя'), renamed.split('\n')[0])
+  check('своё название — в шапке «Линии»', has(renamed, 'Моя неделя'), renamed.split('\n')[0])
 
   // Своё название переживает перезапуск: лежит в settings устройства.
   await send('Page.reload')
@@ -935,25 +971,29 @@ async function scenario(profile) {
   await act(`byText('button', 'Доступ к приложениям').click();`)
   await sleep(200)
 
-  // «Сводка» читает срезы.
+  // «Линия» читает срезы.
   await go('/')
-  await waitFor(`document.querySelector('.refresh button') && !document.querySelector('.refresh button').disabled && document.body.innerText.includes('посчитано')`)
+  await waitFor(`${LINE_READY} && document.body.innerText.includes('Чтение')`)
   const summary = await screen()
-  check('«Сводка»: свежесть — «посчитано · по записям по»', has(summary, 'посчитано') && has(summary, 'по записям по'), line(summary, 'посчитано'))
-  check('«Сводка»: строка с основанием', has(summary, 'Чтение') && has(summary, 'по 1 сеансам'), line(summary, 'сеанс'))
-  check('«Сводка»: идущая неделя — «идёт, по»', has(summary, 'идёт, по'), line(summary, 'идёт'))
-  check('«Сводка»: «Зовут» — пункт со ссылкой', has(summary, 'Зовут') && has(summary, 'Книги без даты') && has(summary, 'открыть'), line(summary, 'Книги'))
-  check('«Сводка»: приложение без summary.json — «срез не отдаёт»', has(summary, 'срез не отдаёт'), line(summary, 'срез не'))
-  check('«Сводка»: опечатка — «токен не видит репозиторий»', has(summary, `токен не видит репозиторий ${TYPO}`), line(summary, 'токен не видит'))
-  check('«Сводка»: токен в экран не попал', !has(summary, TOKEN))
-  check('«Сводка»: нет ложного «токен шире, чем чтение» (Р-12)', !has(summary, 'шире'))
+  check('«Линия»: идущая неделя — «идёт, по» и первая строка приложения', has(summary, 'Эта неделя') && has(summary, 'идёт, по') && has(summary, `Чтение ${expectedReading('thisWeek')}`), line(summary, 'Чтение'))
+  check('«Линия»: «Зовут» — пункт со ссылкой', has(summary, 'Зовут') && has(summary, 'Книги без даты') && has(summary, 'открыть'), line(summary, 'Книги'))
+  check('«Линия»: приложение без summary.json — «срез не отдаёт»', has(summary, 'Грядка — срез не отдаёт'), line(summary, 'срез не'))
+  check('«Линия»: опечатка — «токен не видит репозиторий»', has(summary, `Опечатка в имени — токен не видит репозиторий ${TYPO}`), line(summary, 'токен не видит'))
+  check('«Линия»: токен в экран не попал', !has(summary, TOKEN))
+  check('«Линия»: нет ложного «токен шире, чем чтение» (Р-12)', !has(summary, 'шире'))
   const href = await run(`document.querySelector('.call a')?.getAttribute('href')`)
   check('«открыть» — сайт приложения и путь хеш-роутинга', href === 'https://example.org/shelf/#/books', String(href))
 
-  // Все четыре отрезка переключаются; число — отрезка экрана, найденного по концам.
+  // «Экран периода»: свежесть и основания — здесь; у каждого из четырёх отрезков число своё, найденное по концам.
   for (const choice of CHOICES) {
-    await act(`byText('button', ${JSON.stringify(choice.label)}).click();`)
-    await sleep(200)
+    await openPeriod(choice.id)
+    if (choice.id === 'thisWeek') {
+      const blocks = await screen()
+      check('«Экран периода»: свежесть — «посчитано · по записям по»', has(blocks, 'посчитано') && has(blocks, 'по записям по'), line(blocks, 'посчитано'))
+      check('«Экран периода»: строка с основанием', has(blocks, 'Чтение') && has(blocks, 'по 1 сеансам'), line(blocks, 'сеанс'))
+      check('«Экран периода»: идущая неделя — «идёт, по»', has(blocks, 'идёт, по'), line(blocks, 'идёт'))
+      check('«Экран периода»: состояние чтения у непрочитанных', has(blocks, 'срез не отдаёт') && has(blocks, `токен не видит репозиторий ${TYPO}`), line(blocks, 'токен не видит'))
+    }
     const shown = await run(`[...document.querySelectorAll('section.block')].find((el) => el.querySelector('.fold__btn')?.textContent === 'Полка')?.innerText ?? ''`)
     const want = expectedReading(choice.id)
     check(`отрезок «${choice.label}» — ${want}`, has(shown, want), shown.replace(/\s+/g, ' ').slice(0, 120))
@@ -967,16 +1007,23 @@ async function scenario(profile) {
   }
 
   // Блок приложения и «Зовут» сворачиваются; у свёрнутого — итог рядом с заголовком.
-  await act(`byText('button', 'Полка').click(); byText('button', 'Зовут').click();`)
+  await act(`byText('button', 'Полка').click();`)
   await sleep(300)
   const folded = await screen()
   check('блок приложения свёрнут — у заголовка «посчитано»', !has(folded, 'Чтение') && has(folded, '· посчитано'), line(folded, 'Полка'))
-  const namedCaller = /Зовут\s*·\s*Полка/i.test(folded.replace(/ /g, ' '))
-  check('«Зовут» свёрнуто — у заголовка кто зовёт', !has(folded, 'Книги без даты') && namedCaller, line(folded, 'Зовут'))
-  await act(`byText('button', 'Полка').click(); byText('button', 'Зовут').click();`)
+  await act(`byText('button', 'Полка').click();`)
+  await go('/')
+  await waitFor(LINE_READY)
+  await act(`byText('button', 'Зовут').click();`)
+  await sleep(300)
+  const quiet = await screen()
+  const namedCaller = /Зовут\s*·\s*Полка/i.test(quiet.replace(/ /g, ' '))
+  check('«Зовут» свёрнуто — у заголовка кто зовёт', !has(quiet, 'Книги без даты') && namedCaller, line(quiet, 'Зовут'))
+  check('«Зовут» свёрнуто — кого не прочитали, видно всё равно', has(quiet, 'Опечатка в имени — токен не видит'), line(quiet, 'Опечатка'))
+  await act(`byText('button', 'Зовут').click();`)
   await sleep(300)
 
-  // «Семья»: состояние среза у каждого — теми же словами, что на «Сводке» (Р-13).
+  // «Семья»: состояние среза у каждого — теми же словами, что на «Линии» (Р-13).
   await go('/family')
   await waitFor(`document.body.innerText.includes('токен не видит') && document.body.innerText.includes('посчитано')`)
   const states = await screen()
@@ -1035,6 +1082,7 @@ async function scenario(profile) {
   await bars()
   await divided()
   await past()
+  await feed()
   await period()
   await bundles()
   await botList()
@@ -1116,9 +1164,9 @@ async function comingBack() {
   const soon = await count(comeBack)
   check('возвращение сразу после чтения — ни одного запроса', soon === 0, `запросов: ${soon}`)
 
-  await act(`byText('button', 'Прошлый месяц').click(); byText('button', 'Полка').click(); window.scrollTo(0, 200);`)
+  await act(`byText('button', 'Зовут').click(); window.scrollTo(0, 200);`)
   await sleep(300)
-  const place = `[window.scrollY, document.querySelector('.switch__btn--on').textContent, document.querySelectorAll('.fold__btn[aria-expanded=false]').length].join(' · ')`
+  const place = `[window.scrollY, document.querySelectorAll('.line__past').length, document.querySelectorAll('.fold__btn[aria-expanded=false]').length].join(' · ')`
   const placeBefore = await run(place)
   const HOURS_2 = 2 * 60 * 60_000
   await shiftClock(HOURS_2)
@@ -1131,8 +1179,8 @@ async function comingBack() {
   const later = await count(comeBack)
   check('вернулся через два часа — срезы перечитаны без «Обновить», одним проходом', later > 0 && later === onePass, `запросов: ${later}, в проходе ${onePass}`)
   const placeAfter = await run(place)
-  check('после возвращения отрезок, свёрнутый блок и прокрутка на месте', placeAfter === placeBefore, `${placeBefore} → ${placeAfter}`)
-  await act(`byText('button', 'Эта неделя').click(); byText('button', 'Полка').click();`)
+  check('после возвращения лента, свёрнутый блок и прокрутка на месте', placeAfter === placeBefore && String(placeBefore).startsWith('200 '), `${placeBefore} → ${placeAfter}`)
+  await act(`byText('button', 'Зовут').click();`)
   await sleep(300)
 
   // Экран открыт в полночь: часы — за три секунды до неё; возврат заводит таймер дня заново.
@@ -1144,6 +1192,11 @@ async function comingBack() {
     await waitFor(`!document.querySelector('.refresh button').disabled`)
   })
   check('экран открыт в полночь — смена дня перечитывает, одним проходом', overnight === onePass, `запросов: ${overnight}, в проходе ${onePass}`)
+  // День — по часам страницы: прогон, начатый после десяти вечера, уже перешёл полночь на шаге «через два часа».
+  const nextDay = await run(`(() => { const now = new Date(); return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-'); })()`)
+  const moved = await screen()
+  const isPlanMoved = nextDay === PLANS[0].when ? has(moved, `сегодня · ${dayWords(nextDay)}`) : !has(moved, PLANS[0].name)
+  check('экран открыт в полночь — черта и планы сдвинулись сами', nextDay > DAY && has(moved, `Сейчас · ${dayWords(nextDay)}`) && isPlanMoved, line(moved, 'Сейчас ·'))
 
   // Пока нас не было, токен заменили в соседнем приложении: читает он сам, второго прохода нет (Р-33).
   await run(`new Promise((resolve, reject) => {
@@ -1186,8 +1239,7 @@ async function comingBack() {
  */
 async function bars() {
   for (const choice of CHOICES) {
-    await act(`byText('button', ${JSON.stringify(choice.label)}).click();`)
-    await sleep(200)
+    await openPeriod(choice.id)
     const rows = await act(`
       return [...fold('Пруд').querySelectorAll('.metric')].map((el) =>
         el.querySelector('.metric__row span').textContent + '=' + (el.querySelector('.bar__fill')?.style.width ?? '-'));
@@ -1212,7 +1264,7 @@ async function bars() {
 }
 
 /**
- * Живое сверху (Р-45): первый блок после переключателя — живое приложение,
+ * Живое сверху (Р-45): первый блок «Экрана периода» — живое приложение,
  * не прочитанные — ниже, спящее — именем в «Давно не открывали»; внутри —
  * прежние слова. Рядом с идущей неделей — прошлая, нули и «не известно»
  * свёрнуты, смена отрезка делит заново. Свои приложения за собой убирает.
@@ -1222,16 +1274,18 @@ async function divided() {
   await addApp('Роща', GROVE, 'https://example.org/grove/')
   await addApp('Ручей', BROOK, 'https://example.org/brook/')
   await go('/')
-  await waitFor(`!document.querySelector('.refresh button').disabled && document.body.innerText.includes('Кораблики')`)
+  await waitFor(`${LINE_READY} && document.body.innerText.includes('Кораблики')`)
+  const thisWeek = await act(`return ${nodeLink(periodTitle(screenPeriod('thisWeek', DAY)))}.closest('.line__past').innerText;`)
+  check('«Линия»: одна строка от приложения и сколько ещё', has(thisWeek, 'Кораблики 4') && !has(thisWeek, 'Лягушки') && has(thisWeek, 'Выходы к пруду 2 и ещё'), thisWeek.replace(/\s+/g, ' '))
+  check('«Линия»: у кого среза за неделю нет — названы, не нулём', has(thisWeek, 'Не известно, среза нет: Грядка, Опечатка в имени, Роща'), line(thisWeek, 'среза нет'))
+  const thisMonth = await act(`return ${nodeLink(periodTitle(screenPeriod('thisMonth', DAY)))}.closest('.line__past').innerText;`)
+  check('«Линия»: одни нули — «Без записей»', has(thisMonth, 'Без записей: Ручей'), line(thisMonth, 'Без записей'))
 
-  const titles = () =>
-    act(`
-      const all = [...document.querySelectorAll('#root .switch, #root section.block:not(.fold--sub)')];
-      return all.slice(all.findIndex((el) => el.classList.contains('switch')) + 1).map((el) => el.querySelector('.fold__btn').textContent).join('|');
-    `)
+  await openPeriod('thisWeek')
+  const titles = () => act(`return [...document.querySelectorAll('.period-view section.block:not(.fold--sub)')].map((el) => el.querySelector('.fold__btn').textContent).join('|');`)
   const week = await titles()
   check(
-    '«Сводка»: после переключателя — живые, за ними не прочитанные, внизу «Давно не открывали»',
+    '«Экран периода»: сверху живые, за ними не прочитанные, внизу «Давно не открывали»',
     week === `Полка|Пруд|Ручей|Грядка|Опечатка в имени|${ASLEEP_TITLE}`,
     String(week),
   )
@@ -1269,12 +1323,10 @@ async function divided() {
     flat.slice(0, 200),
   )
 
-  await act(`byText('button', 'Прошлая неделя').click();`)
-  await sleep(200)
+  await openPeriod('lastWeek')
   check('закончившаяся неделя — прошлой рядом нет', !has(await screen(), 'за всю прошлую'))
 
-  await act(`byText('button', 'Этот месяц').click();`)
-  await sleep(200)
+  await openPeriod('thisMonth')
   const month = await titles()
   const emptyGroup = await act(`return fold(${JSON.stringify(EMPTY_TITLE)})?.innerText ?? '';`)
   check(
@@ -1293,9 +1345,9 @@ async function divided() {
 }
 
 /**
- * «Как было» (Р-51): со «Сводки» на строку «Полки». В архиве — срез сегодня
+ * «Как было» (Р-51): с «Экрана периода» на строку «Полки». В архиве — срез сегодня
  * и срез `PAST_DAYS` дней назад, прочитанный тем же подставным GitHub: недели
- * между ними — дыра, названная датами. «Назад» — тот же отрезок «Сводки».
+ * между ними — дыра, названная датами. «Назад» — тот же отрезок.
  *
  * Дочитывание (Р-52): без связи дыра остаётся с причиной, и за этот запуск
  * повторов нет; после перезапуска со связью она закрывается прежними версиями
@@ -1323,10 +1375,9 @@ async function past() {
     await waitFor(`document.querySelector('.past h1')`)
   }
 
-  await act(`byText('button', 'Прошлая неделя').click();`)
-  await sleep(200)
+  await openPeriod('lastWeek')
   const linked = await act(`return fold('Полка').querySelectorAll('.names a').length + ' ' + fold('Полка').querySelectorAll('a.metric__link').length;`)
-  check('«Сводка»: нажимается строка, а не списки названий', linked === '0 1', String(linked))
+  check('«Экран периода»: нажимается строка, а не списки названий', linked === '0 1', String(linked))
 
   const historyCount = () => github.paths.filter(isHistory).length
   const FAILED = 'Прежние недели не дочитаны'
@@ -1338,7 +1389,7 @@ async function past() {
   const weeks = await screen()
   check('«Как было» без связи: дыра остаётся, под переключателем — причина', has(weeks, `${FAILED}: нет связи`), line(weeks, FAILED))
   check('«Как было»: подпись строки и приложение, открыты «Недели»', has(weeks, 'Чтение') && has(weeks, 'Полка — как было') && (await on()) === 'Недели', line(weeks, 'как было'))
-  check('«Как было»: идущая неделя — «идёт, по», прошлая — как на «Сводке»', has(weeks, `идёт, по ${shortDate(DAY)}`) && has(weeks, expectedReading('lastWeek')), line(weeks, 'идёт'))
+  check('«Как было»: идущая неделя — «идёт, по», прошлая — как на её экране',has(weeks, `идёт, по ${shortDate(DAY)}`) && has(weeks, expectedReading('lastWeek')), line(weeks, 'идёт'))
   const hole = line(weeks, HOLE.week.many)
   check('«Как было»: дыра названа одной строкой с датами', hole !== '' && /с \d\d\.\d\d\.\d{4} по \d\d\.\d\d\.\d{4}/.test(weeks), hole)
   check('«Как было»: неделя давнего среза — с его числом и «посчитано только по»', has(weeks, '45 мин') && has(weeks, `посчитано только по ${shortDate(day)}`), line(weeks, 'посчитано только'))
@@ -1350,12 +1401,12 @@ async function past() {
   check('«Как было»: «Месяцы» — другой ряд', (await on()) === 'Месяцы' && has(months, expectedReading('thisMonth')) && !has(months, HOLE.week.many), line(months, 'идёт'))
 
   await run('history.back()')
-  await waitFor(`document.querySelector('.refresh button')`)
+  await waitFor(`document.querySelector('.period-view h1')`)
   await sleep(300)
-  check('«Назад» — на «Сводку» с прежним отрезком', (await on()) === 'Прошлая неделя', String(await on()))
+  const returned = await run(`document.querySelector('.period-view h1')?.textContent`)
+  check('«Назад» — на экран того же отрезка', returned === periodTitle(screenPeriod('lastWeek', DAY)), String(returned))
 
-  await act(`byText('button', 'Этот месяц').click();`)
-  await sleep(200)
+  await openPeriod('thisMonth')
   await openRow()
   check('«Как было»: с месяца открываются «Месяцы»', (await on()) === 'Месяцы', String(await on()))
   await sleep(500)
@@ -1372,7 +1423,8 @@ async function past() {
     await go('/')
     await send('Page.reload')
     await sleep(2000)
-    await waitFor(`document.querySelector('.refresh button')?.disabled === false && document.querySelector('a.metric__link')`)
+    await waitFor(LINE_READY)
+    await openPeriod('thisWeek')
   }
   await relaunch()
   let release = () => {}
@@ -1401,16 +1453,88 @@ async function past() {
 
   await go('/past?app=nowhere&key=gone')
   const lost = await screen()
-  check('«Как было»: строка не нашлась — фраза и ссылка на «Сводку»', has(lost, 'Строка не нашлась') && (await run(`document.querySelector('.past .stub a')?.getAttribute('href')`)) === '#/', line(lost, 'не нашлась'))
+  check('«Как было»: строка не нашлась — фраза и ссылка на «Линию»', has(lost, 'Строка не нашлась') && (await run(`document.querySelector('.past .stub a')?.getAttribute('href')`)) === '#/', line(lost, 'не нашлась'))
 
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
 }
 
 /**
+ * «Линия» (Р-55): порядок сверху вниз, планы со ссылками в приложение, черта
+ * и «Зовут» в первом же окне узкого телефона, «Назад» с «Экрана периода» —
+ * то же место и то же раскрытое. Недели «Полки» прочитаны шагом раньше.
+ */
+async function feed() {
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await run('window.scrollTo(0, 0)')
+  await waitFor(`${LINE_READY} && document.querySelectorAll('.line__past').length > 6`)
+  await sleep(300)
+
+  const rows = await run(`[...document.querySelectorAll('.line__plan')].map((el) => el.querySelector('.line__name').textContent + ' ' + el.getAttribute('href') + ' ' + el.target).join('|')`)
+  const wanted = PLANS.slice(0, NEAREST_PLANS).reverse().map(({ name, link }) => `${name} https://example.org/shelf/${link && `#${link}`} _blank`).join('|')
+  check('планы: три ближайших, ближний — у черты; ссылка — в приложение на нужное место, без ссылки — на сайт', rows === wanted, String(rows))
+  const shown = await screen()
+  check('планы: завтрашний — с днём, остальные — одной строкой', has(shown, `завтра · ${dayWords(PLANS[0].when)}`) && has(shown, `Дальше — ${PLANS.length - NEAREST_PLANS}, до`) && !has(shown, 'Обмен книгами'), line(shown, 'Дальше'))
+
+  const place = await act(`
+    const top = (el) => Math.round(el.getBoundingClientRect().top);
+    return {
+      scroll: window.scrollY,
+      ahead: top(document.querySelector('#line-ahead')),
+      now: top(document.querySelector('.line__now')),
+      calls: top(fold('Зовут')),
+      callsHead: Math.round(byText('button', 'Зовут').getBoundingClientRect().bottom),
+      ask: top(fold('Спросить ИИ')),
+      past: top(document.querySelector('#line-past')),
+      window: document.querySelector('nav.tabs').getBoundingClientRect().top,
+    };
+  `)
+  check(
+    '320×640: черта «Сейчас» и начало «Зовут» видны без прокрутки, лента сама не прокручена',
+    place !== null && place.scroll === 0 && place.callsHead <= place.window,
+    JSON.stringify(place),
+  )
+  check(
+    '«Линия» сверху вниз: «Впереди», «Сейчас», «Зовут», «Спросить ИИ», «Прошлое»',
+    place !== null && place.ahead < place.now && place.now < place.calls && place.calls < place.ask && place.ask < place.past,
+  )
+  const over = await run(`document.documentElement.scrollWidth - document.documentElement.clientWidth`)
+  check('320 px: «Линия» — прокрутки вбок нет', over === 0, `лишних px: ${over}`)
+
+  await act(`byText('button', 'По неделям').click();`)
+  await sleep(300)
+  const inner = await run(`document.querySelectorAll('.fold--sub a.line__link').length`)
+  check('«По неделям» раскрывает недели месяца', inner > 0, `недель: ${inner}`)
+
+  const week = periodTitle(periodFrom('week', addDays(DAY, -21), DAY))
+  await act(`${nodeLink(week)}.scrollIntoView({ block: 'center' });`)
+  await sleep(300)
+  const before = await run('window.scrollY')
+  // Нажатие — в строку узла, а не в заголовок: ссылка растянута на весь узел.
+  const spot = await run(`(() => { const box = ${nodeLink(week)}.closest('.line__past').getBoundingClientRect(); return { x: box.right - 20, y: box.bottom - 20 }; })()`)
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 })
+  await waitFor(`document.querySelector('.period-view section.block')`)
+  const title = await run(`document.querySelector('.period-view h1')?.textContent`)
+  check('узел нажимается целиком — экран этой недели, с начала', title === week && (await run('window.scrollY')) === 0, String(title))
+  await run('history.back()')
+  await waitFor(`document.querySelector('.line__past')`)
+  await sleep(100)
+  const after = await run('window.scrollY')
+  await waitFor(LINE_READY)
+  await sleep(700)
+  const settled = await run('window.scrollY')
+  check('«Назад» — на то же место ленты, и после чтения тоже', before > 0 && after === before && settled === before, `${before} → ${after} → ${settled}`)
+  check('«Назад» — раскрытое осталось раскрытым', (await run(`document.querySelectorAll('.fold--sub a.line__link').length`)) === inner)
+
+  await act(`byText('button', 'По неделям').click();`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+}
+
+/**
  * «Экран периода» (Р-54): с недели «Как было» — вся семья за неё, без запросов;
  * «Раньше» дважды, «Назад» один раз — та же строка ряда. Прошлая неделя —
- * слово в слово как на «Сводке». По прямой ссылке читает один раз за запуск.
+ * слово в слово та же, что с узла «Линии». По прямой ссылке читает один раз за запуск.
  * Недели «Полки» прочитаны шагом раньше, у «Пруда» — только сегодняшний срез.
  */
 async function period() {
@@ -1428,12 +1552,11 @@ async function period() {
   }
 
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 480, deviceScaleFactor: 1, mobile: true })
-  await act(`byText('button', 'Прошлая неделя').click();`)
-  await sleep(200)
-  const lastWeek = await act(`
-    const all = [...document.querySelectorAll('#root .switch, #root section.block:not(.fold--sub)')];
-    return all.slice(all.findIndex((el) => el.classList.contains('switch')) + 1).map((el) => el.innerText).join('|');
-  `)
+  await act(`${nodeLink(week(1))}.click();`)
+  await waitFor(open)
+  await sleep(300)
+  const blocks = () => act(`return [...document.querySelectorAll('.period-view section.block:not(.fold--sub)')].map((el) => el.innerText).join('|');`)
+  const lastWeek = await blocks()
 
   await act(`fold('Полка').querySelector('a.metric__link').click();`)
   await waitFor(`document.querySelectorAll('.past a.metric__link').length > ${BACK + 2}`)
@@ -1464,13 +1587,13 @@ async function period() {
   check('«Назад» один раз — снова «Как было», на том же месте', place > 0 && back === place, `${place} → ${back}`)
 
   await openWeek(1)
-  const same = await act(`return [...document.querySelectorAll('.period-view section.block:not(.fold--sub)')].map((el) => el.innerText).join('|');`)
-  check('«Экран периода»: прошлая неделя — слово в слово как на «Сводке»', same !== '' && same === lastWeek, same === lastWeek ? '' : `${same}\n${lastWeek}`)
+  const same = await blocks()
+  check('«Экран периода»: прошлая неделя — слово в слово та же, что с узла «Линии»', same !== '' && same === lastWeek, same === lastWeek ? '' : `${same}\n${lastWeek}`)
   check('«Экран периода»: пришли с другого экрана — ни одного запроса', github.paths.length === before, `запросов: ${github.paths.length - before}`)
 
   await go(periodHref('week', '2026-02-30'))
   const wrong = await screen()
-  check('«Экран периода»: кривой адрес — фраза и ссылка на «Сводку»', has(wrong, 'Такого отрезка нет') && (await run(`document.querySelector('.period-view .stub a')?.getAttribute('href')`)) === '#/', line(wrong, 'Такого'))
+  check('«Экран периода»: кривой адрес — фраза и ссылка на «Линию»', has(wrong, 'Такого отрезка нет') && (await run(`document.querySelector('.period-view .stub a')?.getAttribute('href')`)) === '#/', line(wrong, 'Такого'))
 
   await go(periodHref('week', addDays(DAY, -7 * BACK)))
   const start = github.paths.length
@@ -1493,8 +1616,8 @@ function pick(label) {
 }
 
 /**
- * Связки (Р-17…Р-21): завести в «Семье», увидеть на «Сводке» между
- * переключателем и приложениями, строку, которой нет в отрезке и нет
+ * Связки (Р-17…Р-21): завести в «Семье», увидеть на «Экране периода» над
+ * приложениями, строку, которой нет в отрезке и нет
  * в срезе вовсе, путь «поправь связку», убранное приложение.
  */
 async function bundles() {
@@ -1523,26 +1646,24 @@ async function bundles() {
   await act(`byText('button', 'Отмена').click();`)
   await sleep(300)
 
-  // «Сводка»: связка — между переключателем и приложениями (Р-19).
+  // На «Линии» связок нет; на «Экране периода» связка — над приложениями (Р-19, Р-55).
   await go('/')
-  await waitFor(`document.body.innerText.includes('Выходы к пруду')`)
+  await waitFor(`${LINE_READY} && document.body.innerText.includes('Выходы к пруду')`)
+  check('«Линия»: связок нет', !has(await screen(), 'Рядом'))
+  await openPeriod('thisWeek')
   const order = await act(`
-    const blocks = [...document.querySelectorAll('#root .switch, #root section.block')];
+    const blocks = [...document.querySelectorAll('.period-view section.block')];
     const at = (title) => blocks.findIndex((el) => el.querySelector?.('.fold__btn')?.textContent === title);
-    return [blocks.findIndex((el) => el.classList.contains('switch')), at('Рядом'), at('Полка')].join(' ');
+    return [at('Рядом'), at('Полка')].join(' ');
   `)
-  const [switchAt, bundleAt, shelfAt] = String(order).split(' ').map(Number)
-  check('«Сводка»: связка — после переключателя, до приложений', switchAt < bundleAt && bundleAt < shelfAt, String(order))
+  check('«Экран периода»: связка — первой, до приложений', /^0 [1-9]/.test(String(order)), String(order))
 
-  await act(`byText('button', 'Эта неделя').click();`)
-  await sleep(200)
   const week = await act(`return fold('Рядом').innerText;`)
   check('связка: оба приложения, у каждого своя свежесть', has(week, 'Полка') && has(week, 'Пруд') && (week.match(/посчитано/g) ?? []).length === 2, week.replace(/\s+/g, ' ').slice(0, 160))
   check('связка: строки хозяев с основанием', has(week, 'Чтение') && has(week, 'Выходы к пруду') && has(week, 'по записям прогулок'))
   check('связка: «Улов» на неделе — «нет в срезе за этот отрезок» (Р-20)', has(week, 'Улов — нет в срезе за этот отрезок'), line(week, 'Улов'))
 
-  await act(`byText('button', 'Этот месяц').click();`)
-  await sleep(200)
+  await openPeriod('thisMonth')
   const month = await act(`return fold('Рядом').innerText;`)
   check('связка: на месяце — «Улов» с основанием', has(month, 'по записям улова') && !has(month, 'нет в срезе'), line(month, 'Улов'))
 
@@ -1555,9 +1676,10 @@ async function bundles() {
 
   // Строка пропала из среза целиком — «поправь связку» ведёт в «Семью» (Р-20, Р-21).
   pond.files = pondFile(false)
-  await act(`byText('button', 'Обновить').click();`)
-  await sleep(300)
-  await waitFor(`!document.querySelector('.refresh button').disabled && document.body.innerText.includes('ни в одном отрезке')`)
+  await go('/')
+  await waitFor(LINE_READY)
+  await openPeriod('thisMonth')
+  await waitFor(`document.body.innerText.includes('ни в одном отрезке')`)
   const gone = await act(`return fold('Рядом').innerText;`)
   check('связка: строки нет ни в одном отрезке — сказано и «поправь связку»', has(gone, 'этой строки нет ни в одном отрезке') && has(gone, 'поправь связку'), line(gone, 'ни в одном'))
   const fix = await run(`[...document.querySelectorAll('a')].find((a) => a.textContent === 'поправь связку')?.getAttribute('href') ?? ''`)
@@ -1570,7 +1692,7 @@ async function bundles() {
   await act(`byText('button', 'Отмена').click();`)
   await sleep(300)
 
-  // Приложение убрано: на «Сводке» его строк нет, в форме — «приложение убрано» (Р-20).
+  // Приложение убрано: на «Экране периода» его строк нет, в форме — «приложение убрано» (Р-20).
   await act(`window.confirm = () => true; [...fold('Пруд').querySelectorAll('button')].find((el) => el.textContent === 'Убрать').click();`)
   await sleep(500)
   await act(`[...fold('Рядом').querySelectorAll('button')].find((el) => el.textContent === 'Поправить').click();`)
@@ -1579,10 +1701,12 @@ async function bundles() {
   check('форма: строки убранного приложения — отдельно, с пометкой', has(removed, 'Убранные из') && has(removed, 'приложение убрано'), line(removed, 'убран'))
   await act(`byText('button', 'Отмена').click();`)
   await sleep(300)
-  await go('/')
-  await waitFor(`!document.querySelector('.refresh button').disabled`)
+  await openPeriod('thisMonth')
   const after = await act(`return fold('Рядом').innerText;`)
-  check('«Сводка»: у убранного приложения в связке строк нет', has(after, 'Чтение') && !has(after, 'Пруд') && !has(after, 'Выходы'), after.replace(/\s+/g, ' ').slice(0, 120))
+  check('«Экран периода»: у убранного приложения в связке строк нет', has(after, 'Чтение') && !has(after, 'Пруд') && !has(after, 'Выходы'), after.replace(/\s+/g, ' ').slice(0, 120))
+  await go('/')
+  await waitFor(`${LINE_READY} && !document.body.innerText.includes('Пруд')`)
+  check('«Линия»: убранного приложения нет', !has(await screen(), 'Пруд'))
 }
 
 // ─── Прогон ────────────────────────────────────────────────────────────────

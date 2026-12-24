@@ -1,8 +1,8 @@
 /**
- * Сообщение Телеграм-бота — то же, что «Сводка» (Я-33, Р-26).
+ * Сообщение Телеграм-бота — то же, что «Зовут» и «Экран периода» (Я-33, Р-26).
  *
  * Шапка, «Зовут», блок каждого живого приложения, пустые и спящие — одной
- * строкой на группу (Р-45), ссылка на «Сводку» — теми же функциями `view/`,
+ * строкой на группу (Р-45), ссылка на «Линию» — теми же функциями `view/`,
  * что экран: ничего не считается (Я-15), своих слов о данных нет. Живых нет,
  * а все прочитаны — сообщение без звука (Р-48). Блоки — сворачиваемой цитатой Телеграма
  * (`blockquote expandable`), аналогом `Fold`: снаружи то, что у свёрнутого
@@ -48,7 +48,7 @@ export type BotChoice = Extract<Choice, 'lastWeek' | 'thisWeek' | 'lastMonth'>
 /** Итог чтения одного приложения. */
 export type AppRead =
   | { app: App; kind: 'read'; summary: Summary }
-  /** Не прочитан или среза не отдаёт — слова «Сводки»; `badToken` — 401, `notGiven` — не отдаёт: не сбой (Р-48). */
+  /** Не прочитан или среза не отдаёт — слова состояния чтения; `badToken` — 401, `notGiven` — не отдаёт: не сбой (Р-48). */
   | { app: App; kind: 'failed'; text: string; badToken: boolean; notGiven: boolean }
 
 export type MessageInput = {
@@ -190,7 +190,7 @@ function appSections({ app, block, beside }: Placed): string[] {
   return sections
 }
 
-/** Пустые и спящие — по строке на группу, словами заголовков «Сводки» (Р-45). */
+/** Пустые и спящие — по строке на группу, словами заголовков «Экрана периода» (Р-45). */
 function groupsSection({ empty, asleep }: Division): string | null {
   const line = (title: string, placed: readonly Placed[]) =>
     placed.length > 0 ? [`<b>${title}</b>: ${escapeHtml(placedBrief(placed))}`] : []

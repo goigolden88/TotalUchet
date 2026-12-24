@@ -4,7 +4,7 @@
  * У бота нет IndexedDB, а приложения семьи — записи человека на устройстве
  * (Я-16, Я-22). «Настройки» отдают их файлом, человек кладёт его
  * в приватный репозиторий бота (Р-23). В файле — записи `apps`, своё
- * название (Р-03), адрес «Сводки» и по какой день собирать неделю (Р-44);
+ * название (Р-03), адрес «Линии» и по какой день собирать неделю (Р-44);
  * ни архива, ни токена, ни связок (Р-27).
  *
  * Бот проверяет файл той же проверкой, что форма «Семьи»: имена
@@ -30,7 +30,7 @@ export type BotList = {
   version: typeof LIST_VERSION
   /** Своё название (Р-03): им бот подписывает сообщение. */
   title: string
-  /** Адрес «Сводки» — ссылкой внизу сообщения. */
+  /** Адрес «Линии» — ссылкой внизу сообщения; имя поля — от прежней «Сводки». */
   summaryUrl: string
   /** По какой день собирать неделю (Р-44). В скачанных раньше поля нет — воскресенье, версия формы та же. */
   lastDay: LastDay
@@ -117,7 +117,7 @@ export function parseBotList(text: string): ParsedList {
   }
 
   const summaryUrl = typeof raw.summaryUrl === 'string' ? normalizeSite(raw.summaryUrl) : null
-  if (summaryUrl === null) return refuse('нет адреса «Сводки»')
+  if (summaryUrl === null) return refuse('нет адреса «Линии»')
   const lastDay = raw.lastDay === undefined ? DEFAULT_LAST_DAY : raw.lastDay
   if (!isLastDay(lastDay)) return refuse(`непонятно, по какой день собирать неделю, — выбери день в «Настройках» и скачай ${LIST_FILE} заново`)
   if (!Array.isArray(raw.apps)) return refuse('нет списка приложений')

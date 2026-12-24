@@ -1,9 +1,10 @@
 /**
- * Чтение срезов — одно на «Сводку» и «Семью» (Р-13).
+ * Чтение срезов — одно на «Линию» и «Семью» (Р-13).
  *
  * Архив, проход чтения и «Обновить» живут здесь, над маршрутами, а экраны
  * их только показывают: иначе состояние пропадало бы при переходе между
- * вкладками, и два экрана держали бы два разных итога.
+ * вкладками, и два экрана держали бы два разных итога. Здесь же — собранные
+ * узлы прошлого на «Линии» (Р-55).
  *
  * Сам провайдер не читает. Читает экран — `useReadOnOpen`: при открытии (Р-05)
  * и при возвращении в приложение, если пора (Р-40); в фоне — нет. «Экран
@@ -25,7 +26,9 @@ import { shareRepos } from '../reading/repos.ts'
 import { lastSeenAll } from '../reading/seen.ts'
 import { family } from '../shared/core/db.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import type { PastLine } from '../view/line.ts'
 import { useApps } from './useApps.ts'
+import { usePastLine } from './usePastLine.ts'
 import { currentToken, reloadToken, useToken } from './useToken.ts'
 
 export type Reading = {
@@ -50,6 +53,10 @@ export type Reading = {
   repos: Readonly<Record<string, string>> | undefined
   /** Записать имя в общую базу — действие человека, занятое переписывается (Я-37). */
   writeRepo: (dbName: string, repo: string) => Promise<void>
+  /** Узлы прошлого на «Линии» (Р-55); `null` — ещё не собраны. */
+  past: PastLine | null
+  /** «Линия» открыта: узлы собираются только при ней. Возвращает «закрыта». */
+  openLine: () => () => void
 }
 
 const ReadingContext = createContext<Reading | null>(null)
@@ -160,8 +167,10 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     [refresh],
   )
 
+  const { past, openLine } = usePastLine(apps, states, reading)
+
   return (
-    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo }}>
+    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo, past, openLine }}>
       {children}
     </ReadingContext.Provider>
   )

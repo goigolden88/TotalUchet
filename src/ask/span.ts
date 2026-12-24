@@ -16,7 +16,7 @@ export const FAMILY_SPANS: readonly FamilySpan[] = ['year', 'quarter', 'month']
 /** Адрес без `span` — столько. */
 export const DEFAULT_SPAN: FamilySpan = 'month'
 
-/** Маршрут экрана: постоянный — на него ведёт «Сводка». */
+/** Маршрут экрана: постоянный — на него ведёт «Линия». */
 export const ASK_PATH = '/ai'
 
 export function askHref(span: FamilySpan): string {

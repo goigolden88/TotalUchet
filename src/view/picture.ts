@@ -1,5 +1,6 @@
 /**
- * Что показать за отрезок — одна сборка на «Сводку» и «Экран периода» (Р-54).
+ * Что показать за отрезок на «Экране периода» (Р-54). Какой срез взять, решает
+ * `statesOn` — и для узлов «Линии» тоже (Р-55).
  *
  * Нынешний отрезок — по последним срезам, со словами состояния чтения. Старый
  * — у каждого приложения по самому позднему срезу архива, где он есть:
@@ -15,7 +16,7 @@ import { divide, nothingLiveText, unreadApps, type Division } from './division.t
 import { isOld, type ScreenPeriod } from './periods.ts'
 
 export type Picture = {
-  /** `now` — как на «Сводке», `archive` — старый отрезок, `none` — его нет ни у кого. */
+  /** `now` — нынешний отрезок, `archive` — старый, `none` — его нет ни у кого. */
   kind: 'now' | 'archive' | 'none'
   states: ReadonlyMap<string, AppState>
   division: Division
@@ -38,7 +39,7 @@ export function latestOf(states: ReadonlyMap<string, AppState>): Map<string, Sum
   return latest
 }
 
-/** «Сводка» за нынешний отрезок. */
+/** Нынешний отрезок — по последним срезам. */
 export function pictureNow(
   apps: readonly App[],
   states: ReadonlyMap<string, AppState>,
@@ -52,10 +53,24 @@ export function pictureNow(
 }
 
 /**
- * Любой отрезок: нынешний — тем же расчётом, что «Сводка», старый — из архива.
- * Ни одного среза ещё нет вовсе — тоже как на «Сводке»: сказать об отрезке
- * нечего, а почему срезов нет, говорит состояние чтения.
+ * Какой срез взять у каждого приложения на этом отрезке — одно место на «Экран
+ * периода» и узлы «Линии» (Р-55): порознь они сказали бы разное. Нынешний отрезок
+ * — те же `states`, старый — самый поздний срез архива, где он есть.
+ * Ни одного среза ещё нет вовсе — тоже `states`: сказать об отрезке нечего,
+ * а почему срезов нет, говорит состояние чтения.
  */
+export function statesOn(
+  apps: readonly App[],
+  states: ReadonlyMap<string, AppState>,
+  archive: Archive,
+  screen: ScreenPeriod,
+): ReadonlyMap<string, AppState> {
+  const isAnySeen = apps.some((app) => states.get(app.id)?.seen || (archive.get(app.id)?.length ?? 0) > 0)
+  if (!isOld(screen) || !isAnySeen) return states
+  return new Map(apps.map((app) => [app.id, stored(sliceWith(archive.get(app.id) ?? [], screen))]))
+}
+
+/** Любой отрезок: нынешний — по последним срезам, старый — из архива. */
 export function pictureOn(
   apps: readonly App[],
   states: ReadonlyMap<string, AppState>,
@@ -63,10 +78,9 @@ export function pictureOn(
   screen: ScreenPeriod,
   now: ReadingNow,
 ): Picture {
-  const isAnySeen = apps.some((app) => states.get(app.id)?.seen || (archive.get(app.id)?.length ?? 0) > 0)
-  if (!isOld(screen) || !isAnySeen) return pictureNow(apps, states, screen, now)
+  const then = statesOn(apps, states, archive, screen)
+  if (then === states) return pictureNow(apps, states, screen, now)
 
-  const then = new Map(apps.map((app) => [app.id, stored(sliceWith(archive.get(app.id) ?? [], screen))]))
   const { unseen: noSlice, ...division } = divide(apps, latestOf(then), screen)
   const isKnown = division.live.length + division.empty.length > 0
   return {

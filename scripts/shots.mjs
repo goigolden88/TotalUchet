@@ -33,7 +33,8 @@ import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { STALE_TITLE } from '../src/view/attention.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE, NO_SLICES,NOTHING_LIVE } from '../src/view/division.ts'
 import { HOLE } from '../src/view/past.ts'
-import { CHOICES, periodHref } from '../src/view/periods.ts'
+import { NO_PLANS } from '../src/view/line.ts'
+import { oldBookmark, periodHref } from '../src/view/periods.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = join(ROOT, 'shots')
@@ -65,13 +66,13 @@ const HEIGHT = 800
  */
 const KNOWN = [
   { screen: 'settings', width: 320, element: 'страница' },
-  { screen: 'settings', width: 320, element: 'Сводка Семья' },
+  { screen: 'settings', width: 320, element: 'Линия Семья' },
   { screen: 'settings', width: 320, element: '· выключена' },
   { screen: 'settings', width: 320, element: 'Токен доступа Сохранён Заменить Забыть Один для всех приложе' },
   { screen: 'settings', width: 320, element: 'Забыть' },
   { screen: 'settings', width: 320, element: 'Синхронизировать' },
   { screen: 'settings', width: 360, element: 'страница' },
-  { screen: 'settings', width: 360, element: 'Сводка Семья' },
+  { screen: 'settings', width: 360, element: 'Линия Семья' },
   { screen: 'settings', width: 360, element: 'Синхронизировать' },
 ]
 
@@ -87,8 +88,24 @@ const BROOK = 'someone/brook-data'
 const POOL = 'someone/pool-data'
 const BACKWATER = 'someone/backwater-data'
 
-/** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой. */
-function shelfFiles() {
+/** План вперёд (Я-63) — для «Линии» (Р-55). */
+const plan = (when, name) => ({ key: `${when}:${name}`, name, when, link: '/plans' })
+
+const SHELF_PLANS = [
+  plan('2027-01-12', 'Вернуть книги в библиотеку'),
+  plan('2027-03-08', 'Книжная ярмарка'),
+  plan('2026-12', 'Дочитать до Нового года'),
+]
+const POND_PLANS = [
+  plan(addDays(DAY, 1), 'Подкормка'),
+  plan('2026-12-30', 'Осмотр мостков и свай дальнего берега'),
+  plan('2027-01-12', 'Проверка лунок'),
+  plan('2027-02', 'Чистка дна'),
+  plan('2027-05-01', 'Открытие сезона'),
+]
+
+/** «Полка» ядра: чтение по отрезкам, «Зовут» и два списка названий, второй — пустой; планы — по желанию. */
+function shelfFiles(ahead = SHELF_PLANS) {
   const session = (id, date, minutes) => ({ id, updatedAt: `${DAY}T08:00:00.000Z`, date, bookId: 'b', minutes })
   const sessions = [
     session('s1', DAY, 25),
@@ -100,7 +117,7 @@ function shelfFiles() {
     { key: 'shelf.reading', label: 'Читаю', names: ['Яблоко', 'Борода'], link: '/reading', basis: 'две книги со статусом «читаю»' },
     { key: 'shelf.next', label: 'Что почитать', names: [], link: '/next', basis: 'в «прочитать» пусто' },
   ]
-  const slice = files('polka', { ...shelfSummary({ sessions, books }, DAY), lists }, { sessions, books })
+  const slice = files('polka', { ...shelfSummary({ sessions, books }, DAY), lists, ahead }, { sessions, books })
   // Записи — для «Спросить ИИ» (Р-41): срез их не касается.
   const months = [`${DAY.slice(0, 4)}-08`, addMonths(monthOf(DAY), -1), monthOf(DAY)]
   const read = months.map((month, index) => [
@@ -114,9 +131,9 @@ function shelfFiles() {
 /**
  * «Пруд»: счёт, минуты по группам — одна с точкой в названии (Р-43) — и траты
  * одной валюты: строки с полосами (Р-35, Р-38). Дни болезни — его же: они
- * стоят строкой у остальных живых (Р-47).
+ * стоят строкой у остальных живых (Р-47). Планов у него больше, чем поместилось в срез.
  */
-function pondFiles() {
+function pondFiles(ahead = POND_PLANS) {
   /** По местам отрезков среза: прошлая и идущая неделя, прошлый и идущий месяц. */
   const illness = [2, 3, 1, 5]
   const time = [
@@ -146,7 +163,7 @@ function pondFiles() {
     }
   })
   // `app` — приложения с деньгами: «Спросить ИИ» его само не выбирает (Р-41).
-  return files('zloty', { periods, attention: [] }, {})
+  return files('zloty', { periods, attention: [], ahead }, {}, DAY, ahead.length > 0 ? 4 : 0)
 }
 
 /**
@@ -210,15 +227,15 @@ function meadowFiles() {
   return files('meadow', { periods, attention: [] }, {}, day)
 }
 
-/** Давно не открытые — для «Давно не проверялось» (Р-42): у «Рощи» в том срезе есть пункт, у «Оврага» нет. */
-function longAgoFiles(app, days, attention) {
+/** Давно не открытые — для «Давно не проверялось» (Р-42): у «Рощи» в том срезе есть пункт и план, у «Оврага» — ни того, ни другого. */
+function longAgoFiles(app, days, attention, ahead) {
   const day = addDays(DAY, -days)
   const periods = summaryPeriods(day).map((period) => ({
     ...period,
     through: period.to >= day ? day : null,
     metrics: [{ key: `${app}.walks`, label: 'Прогулки', value: { n: 3, unit: 'count' }, basis: 'по записям прогулок' }],
   }))
-  return files(app, { periods, attention: attention.map((one) => ({ ...one, day })) }, {}, day)
+  return files(app, { periods, attention: attention.map((one) => ({ ...one, day })), ahead }, {}, day)
 }
 
 const GROVE_CALLS = [
@@ -237,17 +254,27 @@ function brookFiles() {
   return files('brook', { periods, attention: [] }, {}, day)
 }
 
-/** Файлы репозитория данных: срез и `meta.json`. */
-function files(app, body, data, day = DAY) {
-  const file = summaryFile(buildSummary(body, data, day))
+/** Файлы репозитория данных: срез и `meta.json`. `rest` — сколько планов в срез не поместилось. */
+function files(app, body, data, day = DAY, rest = 0) {
+  const summary = buildSummary(body, data, day)
+  const file = summaryFile(rest > 0 ? { ...summary, ahead: { ...summary.ahead, rest } } : summary)
   return { files: { [file.path]: file.content, 'meta.json': `{"app":"${app}","schemaVersion":1}\n` } }
 }
 
+const shelf = shelfFiles()
+const pond = pondFiles()
+
+/** Планы свежих приложений: как задуманы или ни одного — раздел есть, а он пуст. */
+function setPlans(isNone) {
+  shelf.files = (isNone ? shelfFiles([]) : shelfFiles()).files
+  pond.files = (isNone ? pondFiles([]) : pondFiles()).files
+}
+
 const github = fakeGitHub({
-  [SHELF]: shelfFiles(),
-  [POND]: pondFiles(),
+  [SHELF]: shelf,
+  [POND]: pond,
   [MEADOW]: meadowFiles(),
-  [GROVE]: longAgoFiles('grove', 57, GROVE_CALLS),
+  [GROVE]: longAgoFiles('grove', 57, GROVE_CALLS, [plan(addDays(DAY, 2), 'Починить кормушки')]),
   [RAVINE]: longAgoFiles('ravine', 59, []),
   [BROOK]: brookFiles(),
   // Срез битый, а не репозитория нет: ответ 404 браузер счёл бы ошибкой страницы.
@@ -259,15 +286,20 @@ const github = fakeGitHub({
 
 /** Страница прочитала оба среза: «посчитано» — у каждого приложения. */
 const BOTH_READ = `(document.querySelector('#root').innerText.match(/посчитано/g) ?? []).length >= 2`
-const SUMMARY_READY = `document.querySelector('.refresh button')?.disabled === false && ${BOTH_READ}`
+
+/** «Линия»: проход чтения кончился, узлы прошлого собраны. */
+const LINE_READY = `document.querySelector('.refresh button')?.disabled === false && document.querySelector('.line__past')`
+
+/** «Экран периода» открылся с блоками приложений. */
+const PERIOD_READY = `document.querySelector('.period-view section.block') && ${BOTH_READ}`
 
 /** Живых приложений нет — их «посчитано» в свёрнутой группе: признак — она сама (Р-45). */
-const ASLEEP_READY = `document.querySelector('.refresh button')?.disabled === false && byText('button', ${JSON.stringify(ASLEEP_TITLE)})`
+const ASLEEP_READY = `document.querySelector('.period-view') && byText('button', ${JSON.stringify(ASLEEP_TITLE)})`
 
-/** Выбрать отрезок на «Сводке» — подпись из кода экрана. */
-const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) => choice.id === id).label)}).click();`
+/** Адрес нынешнего отрезка: `thisWeek`, `lastWeek`, `thisMonth`, `lastMonth`. */
+const now = (id) => oldBookmark(id, DAY)
 
-/** Нажать на «Сводке» строку с архивом — открыть «Как было» (Р-51). */
+/** Нажать на «Экране периода» строку с архивом — открыть «Как было» (Р-51). */
 const OPEN_PAST = `[...document.querySelectorAll('a.metric__link')].find((el) => el.innerText.startsWith(${JSON.stringify(PAST_LABEL)})).click();`
 
 /** То же у «Полки»: её прежние недели не прочитаны (Р-52). */
@@ -291,7 +323,7 @@ const BOT_SATURDAY = `
   }, 200);
 `
 
-/** Ни одно обновление не прочитано; «Сводка» узнаёт об этом, когда на неё возвращаются. */
+/** Ни одно обновление не прочитано; «Линия» узнаёт об этом, когда на неё возвращаются. */
 const UNREAD_CHANGES = `
   const open = indexedDB.open(${JSON.stringify(config.dbName)});
   open.onsuccess = () => {
@@ -315,30 +347,35 @@ const UNREAD_CHANGES = `
  * с одними нулями (Р-45); `onlyLongAgo` — только с ними; `unread` — с ними
  * и двумя непрочитанными (Р-48). `history` — что GitHub отвечает на запросы
  * истории среза: `hold` — молчит, `refuse` — отказывает; нет — отвечает.
+ * `dark` — в тёмной теме; `noPlans` — у свежих приложений планов нет (Р-55).
  */
 const SCREENS = [
-  { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
-  { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
-  { name: 'month', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `document.querySelector('.bar__fill')` },
-  { name: 'past-weeks', hash: '/', apps: true, ready: SUMMARY_READY, then: OPEN_PAST, opened: `document.querySelector('.past .bar__fill') && ${says(HOLE.week.many)} && ${READ_OUT}` },
+  { name: 'line-empty', hash: '/', ready: `document.querySelector('.stub')` },
+  { name: 'line', hash: '/', apps: true, ready: LINE_READY },
+  { name: 'line-dark', hash: '/', apps: true, dark: true, ready: LINE_READY },
+  { name: 'line-far', hash: '/', apps: true, ready: LINE_READY, then: `startsWith('button', 'Дальше — ').click();`, opened: says('день не назван'), after: `startsWith('button', 'Дальше — ').click();` },
+  { name: 'line-no-plans', hash: '/', apps: true, noPlans: true, ready: LINE_READY, then: `byText('button', 'Обновить').click();`, opened: `${says(NO_PLANS)} && ${LINE_READY}` },
+  { name: 'week', hash: now('thisWeek'), apps: true, ready: `${PERIOD_READY} && document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
+  { name: 'month', hash: now('thisMonth'), apps: true, ready: `${PERIOD_READY} && document.querySelector('.bar__fill')` },
+  { name: 'past-weeks', hash: now('thisWeek'), apps: true, ready: PERIOD_READY, then: OPEN_PAST, opened: `document.querySelector('.past .bar__fill') && ${says(HOLE.week.many)} && ${READ_OUT}` },
   {
     name: 'past-months',
-    hash: '/',
+    hash: now('thisWeek'),
     apps: true,
-    ready: SUMMARY_READY,
+    ready: PERIOD_READY,
     then: `${OPEN_PAST} setTimeout(() => byText('button', 'Месяцы').click(), 200);`,
     opened: `document.querySelector('.past .bar__fill') && ${says('1–31 октября 2026')} && ${READ_OUT}`,
   },
   // Прежние недели «Полки» (Р-52): ответы придержаны — «Дочитываю…», потом отпущены отказом — причина с именем репозитория.
-  { name: 'past-reading', hash: '/', apps: true, history: 'hold', ready: SUMMARY_READY, then: OPEN_SHELF_PAST, opened: says('Дочитываю прежние недели…') },
-  { name: 'past-failed', hash: '/', apps: true, history: 'refuse', ready: SUMMARY_READY, then: OPEN_SHELF_PAST, opened: `document.querySelector('.past__failed')` },
+  { name: 'past-reading', hash: now('thisWeek'), apps: true, history: 'hold', ready: PERIOD_READY, then: OPEN_SHELF_PAST, opened: says('Дочитываю прежние недели…') },
+  { name: 'past-failed', hash: now('thisWeek'), apps: true, history: 'refuse', ready: PERIOD_READY, then: OPEN_SHELF_PAST, opened: `document.querySelector('.past__failed')` },
   { name: 'past-lost', hash: '/past?app=nowhere&key=gone', apps: true, ready: `document.querySelector('.past .stub')` },
   // «Экран периода» (Р-54): «Пруд» — из архива, у «Полки» среза нет; неделя не досчитана; пустая — в дыре архива, с шагами в обе стороны.
   { name: 'period-week', hash: periodHref('week', '2026-11-30'), apps: true, ready: `document.querySelector('.period-view .bar__fill') && ${says('посчитано только по 02.12')} && byText('button', ${JSON.stringify(NO_SLICE_TITLE)})` },
   { name: 'period-month', hash: periodHref('month', '2026-10-01'), apps: true, ready: `document.querySelector('.period-view .bar__fill') && ${says('Октябрь 2026')}` },
   { name: 'period-empty', hash: periodHref('week', '2026-10-19'), apps: true, ready: `${says(NO_SLICES)} && document.querySelectorAll('.period-view .steps .btn').length === 2` },
-  // После перерыва (Я-59): обновления — одной строкой, «Сводка» под ней. За собой убирает «Понятно».
-  { name: 'updates', hash: '/', apps: true, ready: SUMMARY_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${SUMMARY_READY}`, after: `byText('button', 'Понятно').click();` },
+  // После перерыва (Я-59): обновления — одной строкой, «Линия» под ней. За собой убирает «Понятно».
+  { name: 'updates', hash: '/', apps: true, ready: LINE_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${LINE_READY}`, after: `byText('button', 'Понятно').click();` },
   { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
   {
     name: 'family-add',
@@ -369,15 +406,17 @@ const SCREENS = [
   },
   { name: 'ask', hash: askHref('year'), apps: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('снято: внутри деньги')}` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
-  { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('а посчитана не до конца — открой') },
-  { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('а данные только по') },
-  { name: 'calls-stale', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `byText('button', ${JSON.stringify(STALE_TITLE)})` },
-  { name: 'divided', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `byText('button', ${JSON.stringify(EMPTY_TITLE)})` },
+  { name: 'last-week', hash: now('lastWeek'), apps: true, stale: true, ready: `${PERIOD_READY} && ${says('а посчитана не до конца — открой')}` },
+  { name: 'last-month', hash: now('lastMonth'), apps: true, stale: true, ready: `${PERIOD_READY} && ${says('а данные только по')}` },
+  // Давний срез: «Давно не проверялось» (Р-42) и план «по срезу от» (Р-55).
+  { name: 'line-stale', hash: '/', apps: true, longAgo: true, ready: `${LINE_READY} && byText('button', ${JSON.stringify(STALE_TITLE)}) && ${says('по срезу от')}` },
+  { name: 'divided', hash: now('thisMonth'), apps: true, longAgo: true, ready: `${PERIOD_READY} && byText('button', ${JSON.stringify(EMPTY_TITLE)})` },
   // Последними: свежие приложения убраны из «Семьи», остались только давние — живых нет.
-  { name: 'calls-unknown', hash: '/', apps: true, onlyLongAgo: true, ready: ASLEEP_READY, then: choose('thisWeek'), opened: says('Не известно: приложения давно не открывали') },
-  { name: 'no-live', hash: '/', apps: true, onlyLongAgo: true, ready: ASLEEP_READY, then: choose('thisMonth'), opened: says(NOTHING_LIVE) },
-  // Самым последним: к давним добавлены два с битым срезом — не прочитаны, названы в той же строке (Р-48).
-  { name: 'no-live-unread', hash: '/', apps: true, unread: true, ready: ASLEEP_READY, then: choose('thisMonth'), opened: says('Не прочитаны: Омут, Дальний затон.') },
+  { name: 'calls-unknown', hash: '/', apps: true, onlyLongAgo: true, ready: `${LINE_READY} && ${says('Не известно: приложения давно не открывали')}` },
+  { name: 'no-live', hash: now('thisMonth'), apps: true, onlyLongAgo: true, ready: `${ASLEEP_READY} && ${says(NOTHING_LIVE)}` },
+  // Самыми последними: к давним добавлены два с битым срезом — не прочитаны, причина — под «Зовут» и в той же строке (Р-48).
+  { name: 'line-unread', hash: '/', apps: true, unread: true, ready: `${LINE_READY} && ${says('Дальний затон — ')}` },
+  { name: 'no-live-unread', hash: now('thisMonth'), apps: true, unread: true, ready: `${ASLEEP_READY} && ${says('Не прочитаны: Омут, Дальний затон.')}` },
 ]
 
 const wanted = process.argv[2] ?? ''
@@ -535,6 +574,8 @@ const HELPERS = `
   };
   const byText = (tag, label) =>
     [...document.querySelectorAll(tag)].find((el) => el.textContent.trim() === label);
+  const startsWith = (tag, prefix) =>
+    [...document.querySelectorAll(tag)].find((el) => el.textContent.trim().startsWith(prefix));
 `
 
 /** Выполняет выражение на странице. Исключение здесь — тоже ошибка. */
@@ -604,8 +645,8 @@ function measure(width) {
       outside.add(el)
     }
 
-    // «Спросить ИИ» — кнопки и чипы, выпадающие списки, строки «Сводки» и «Как было», шаги «Экрана периода» — под палец, не ниже 44 px.
-    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select, .metric__link, .past .switch__btn, .period-view .btn')) {
+    // «Спросить ИИ» — кнопки и чипы, выпадающие списки, строки блоков и «Как было», шаги «Экрана периода», планы и узлы «Линии» — под палец, не ниже 44 px.
+    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select, .metric__link, .past .switch__btn, .period-view .btn, .line__plan, .line__past, .line-view .btn, .line-view .fold__btn')) {
       found.push({ what: 'ниже 44 px', element: name(el), over: Math.ceil(44 - box.height) })
     }
 
@@ -685,8 +726,12 @@ async function foldBack() {
   await settle(300)
 }
 
+const setTheme = (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+
 async function show(screen) {
   setHistoryMode(screen.history)
+  setPlans(screen.noPlans === true)
+  await setTheme(screen.dark ? 'dark' : 'light')
   await resize(PHONE, HEIGHT)
   await act(`location.hash = ${JSON.stringify(screen.hash)};`)
   await sleep(500)
@@ -761,8 +806,11 @@ async function addData() {
 
   // Срезы прочитаны и легли в архив: экран один и тот же, снимают его одного или со всеми.
   await act(`location.hash = '/';`)
-  if (!(await waitFor(SUMMARY_READY))) throw new Error('Выдуманные срезы не прочитались')
+  if (!(await waitFor(LINE_READY))) throw new Error('Выдуманные срезы не прочитались')
   await run(ADD_ARCHIVE)
+  // Архив положен мимо приложения: узлы «Линии» соберутся заново после чтения.
+  await act(`byText('button', 'Обновить').click();`)
+  if (!(await waitFor(`byText('time', 'Октябрь 2026')`))) throw new Error('Архив на «Линии» не появился')
 }
 
 /** Часы страницы стоят: `new Date()` и `Date.now()` — всегда `NOW`. */
@@ -781,7 +829,6 @@ async function takeAll() {
   await send('Page.enable')
   await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] })
   await send('Emulation.setTimezoneOverride', { timezoneId: TIMEZONE })
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
   await send('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK })
   await resize(PHONE, HEIGHT)
   await send('Page.navigate', { url: APP })

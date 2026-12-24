@@ -11,7 +11,12 @@ import { allSeen } from '../reading/seen.ts'
 import type { Archive } from '../view/picture.ts'
 
 /** Сколько тишины после события ждать, прежде чем перечитать. */
-const SETTLE_MS = 300
+export const SETTLE_MS = 300
+
+/** Весь архив этих приложений из базы. */
+export async function readArchive(ids: readonly string[]): Promise<Archive> {
+  return new Map(await Promise.all(ids.map(async (id) => [id, await allSeen(id)] as const)))
+}
 
 /** `null` — ещё читается. */
 export function useArchive(apps: readonly App[] | null): Archive | null {
@@ -24,8 +29,8 @@ export function useArchive(apps: readonly App[] | null): Archive | null {
     let timer: ReturnType<typeof setTimeout> | undefined
     const ids = key === '' ? [] : key.split('|')
     const load = () =>
-      void Promise.all(ids.map(async (id) => [id, await allSeen(id)] as const)).then((found) => {
-        if (alive) setArchive(new Map(found))
+      void readArchive(ids).then((found) => {
+        if (alive) setArchive(found)
       })
     load()
     const stop = db.onChange((event) => {

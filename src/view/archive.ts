@@ -21,8 +21,8 @@ export function earliest(seen: readonly Seen[], grain: Grain): DateStr | null {
 }
 
 /**
- * Самый поздний срез с этим отрезком — тем же поиском по концам, что на
- * «Сводке» (Р-04); `null` — нет ни в одном. `sorted` — из `latestFirst`.
+ * Самый поздний срез с этим отрезком — тем же поиском по концам, что
+ * у нынешнего отрезка (Р-04); `null` — нет ни в одном. `sorted` — из `latestFirst`.
  */
 export function latestWith(sorted: readonly Seen[], screen: ScreenPeriod): { seen: Seen; view: Extract<PeriodView, { found: true }> } | null {
   for (const seen of sorted) {

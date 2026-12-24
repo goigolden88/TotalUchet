@@ -12,7 +12,7 @@ import { neighbours, PERIOD_TITLE, periodFrom, periodName, periodTitle, type Scr
 import { pictureOn } from '../view/picture.ts'
 import { NoApps, PeriodBlocks } from './Blocks.tsx'
 import { NoToken } from './NoToken.tsx'
-import { SUMMARY_TAB } from './tabs.ts'
+import { LINE_TAB } from './tabs.ts'
 
 /** Ряд «Как было», с которого пришли, — в записи истории: переживает «Раньше» и «Позже». */
 export type FromPast = { past: string }
@@ -23,8 +23,9 @@ function pastFrom(state: unknown): string | null {
 }
 
 /**
- * «Экран периода» (Р-54): блоки «Сводки» за любую неделю или месяц архива.
- * Нынешний отрезок — ровно как на «Сводке», старый — у каждого приложения
+ * «Экран периода» (Р-54): связки и блоки приложений за любую неделю или месяц
+ * архива; сюда ведут узлы «Линии» (Р-55) и ряд «Как было». Нынешний отрезок —
+ * по последним срезам, с состоянием чтения, старый — у каждого приложения
  * из самого позднего среза, где он есть. Отрезок — в адресе; шаг заменяет
  * запись истории: «Назад» возвращает туда, откуда пришли.
  */
@@ -61,7 +62,7 @@ export function Period() {
         </header>
         <p className="stub">
           Такого отрезка нет: ссылка старая или с ошибкой. Вернись на вкладку{' '}
-          <Link to={SUMMARY_TAB.to}>«{SUMMARY_TAB.name}»</Link>.
+          <Link to={LINE_TAB.to}>«{LINE_TAB.name}»</Link>.
         </p>
       </div>
     )
