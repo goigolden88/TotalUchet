@@ -1,6 +1,7 @@
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom'
 import { config } from './app/config.ts'
 import { db, sync } from './app/core.ts'
+import { today } from './shared/core/dates.ts'
 import type { Sync } from './shared/core/sync.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout } from './shared/ui/Layout.tsx'
@@ -8,15 +9,15 @@ import { ASK_PATH } from './ask/span.ts'
 import { Ask } from './screens/Ask.tsx'
 import { Family } from './screens/Family.tsx'
 import { Help } from './screens/Help.tsx'
+import { Line } from './screens/Line.tsx'
 import { Past } from './screens/Past.tsx'
 import { Period } from './screens/Period.tsx'
 import { Settings } from './screens/Settings.tsx'
-import { Summary } from './screens/Summary.tsx'
 import { TABS } from './screens/tabs.ts'
 import { ReadingProvider } from './ui/reading.tsx'
 import { reloadToken } from './ui/useToken.ts'
 import { PAST_PATH } from './view/past.ts'
-import { PERIOD_PATH } from './view/periods.ts'
+import { oldBookmark, PERIOD_PATH } from './view/periods.ts'
 
 /**
  * Синхронизация для «Настроек»: токен «семья», вписанный или забытый здесь,
@@ -34,13 +35,20 @@ const shared: Sync = {
   },
 }
 
+/** Главный — «Линия»; старая закладка на отрезок, `/?period=…`, — на «Экран периода» (Р-55). */
+function Home() {
+  const [params] = useSearchParams()
+  const period = oldBookmark(params.get('period'), today())
+  return period === null ? <Line /> : <Navigate to={period} replace />
+}
+
 /**
  * Роутинг через хеш: на GitHub Pages обычные пути дают 404 при обновлении
  * страницы — сервер ищет файл, которого нет. Всё после # до сервера не доходит.
  *
  * Общий интерфейс ядра — нижняя панель, «Что нового», отчёт об ошибке —
  * берёт базу и синхронизацию из `CoreProvider` (Р-33).
- * Чтение срезов — одно на «Сводку» и «Семью»: `ReadingProvider` (Р-13).
+ * Чтение срезов — одно на «Линию» и «Семью»: `ReadingProvider` (Р-13).
  */
 export function App() {
   return (
@@ -49,7 +57,7 @@ export function App() {
         <HashRouter>
           <Routes>
             <Route path="/" element={<Layout tabs={TABS} />}>
-              <Route index element={<Summary />} />
+              <Route index element={<Home />} />
               <Route path="family" element={<Family />} />
               <Route path="settings" element={<Settings />} />
               <Route path="help" element={<Help />} />

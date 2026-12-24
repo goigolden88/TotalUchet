@@ -11,7 +11,7 @@ import { summaryPeriods, type Grain, type PeriodSummary, type Summary, type Summ
 import { addDays, formatMonth, formatPeriod, isDateStr, monthOf, monthPeriod, weekPeriod, type DateStr, type Period } from '../shared/core/dates.ts'
 import { shortDate } from './values.ts'
 
-/** Отрезки переключателя «Сводки». Место в `summaryPeriods` ядра — `index`. */
+/** Четыре нынешних отрезка — боту и старым адресам. Место в `summaryPeriods` ядра — `index`. */
 export const CHOICES = [
   { id: 'thisWeek', label: 'Эта неделя', index: 1 },
   { id: 'lastWeek', label: 'Прошлая неделя', index: 0 },
@@ -20,14 +20,6 @@ export const CHOICES = [
 ] as const
 
 export type Choice = (typeof CHOICES)[number]['id']
-
-/** По умолчанию — идущая неделя (Р-04). */
-export const DEFAULT_CHOICE: Choice = 'thisWeek'
-
-/** Отрезок из адреса «Сводки» (Р-51); незнакомый или пустой — по умолчанию. */
-export function choiceFrom(value: string | null): Choice {
-  return CHOICES.find((item) => item.id === value)?.id ?? DEFAULT_CHOICE
-}
 
 /** Отрезок экрана и день, от которого он посчитан: по нему видно, идёт отрезок или закончился (Р-39). */
 export type ScreenPeriod = SummaryPeriod & { today: DateStr }
@@ -48,7 +40,7 @@ export function previousPeriod(screen: ScreenPeriod): ScreenPeriod | null {
 
 /**
  * Старый ли отрезок — не один из четырёх нынешних (Р-54). Решается только
- * здесь: слова «Сводки» рассчитаны на сегодня, а у старого — свои, без советов.
+ * здесь: слова нынешнего рассчитаны на сегодня, а у старого — свои, без советов.
  */
 export function isOld({ grain, from, to, today }: ScreenPeriod): boolean {
   return !summaryPeriods(today).some((period) => period.grain === grain && period.from === from && period.to === to)
@@ -59,7 +51,7 @@ export function isOld({ grain, from, to, today }: ScreenPeriod): boolean {
 /** Имя экрана — для справки и адреса, который не разобрался: обычно в заголовке сам отрезок. */
 export const PERIOD_TITLE = 'Экран периода'
 
-/** Маршрут экрана: постоянный — на него ведёт «Как было». */
+/** Маршрут экрана: постоянный — на него ведут «Линия» и «Как было». */
 export const PERIOD_PATH = '/period'
 
 /**
@@ -71,6 +63,17 @@ const FIRST_DAY: DateStr = '1001-01-01'
 /** Адрес отрезка; `from` — его начало. */
 export function periodHref(grain: Grain, from: DateStr): string {
   return `${PERIOD_PATH}?${new URLSearchParams({ grain, from })}`
+}
+
+/**
+ * Старая закладка на отрезок главного экрана, `/?period=lastWeek`, — адрес
+ * «Экрана периода»; значение незнакомое или пустое — `null`.
+ */
+export function oldBookmark(value: string | null, today: DateStr): string | null {
+  const choice = CHOICES.find((item) => item.id === value)
+  if (!choice) return null
+  const { grain, from } = screenPeriod(choice.id, today)
+  return periodHref(grain, from)
 }
 
 function periodWith(grain: Grain, day: DateStr): Period {
@@ -158,10 +161,15 @@ function upToDay({ computedOn }: Summary, { to, through }: PeriodSummary, today:
  * периода» (Р-51, Р-54). «Открой приложение» здесь не говорится: давний отрезок
  * срез уже не досчитает. Досчитан — пусто.
  */
-export function behindText(summary: Summary, period: PeriodSummary, today: DateStr): string {
+function behindText(summary: Summary, period: PeriodSummary, today: DateStr): string {
   const upTo = upToDay(summary, period, today)
   if (upTo === null) return ''
   return `${summary.computedOn <= period.to ? 'посчитано только по' : 'данные только по'} ${shortDate(upTo)}`
+}
+
+/** Досчитан ли отрезок — коротко, без совета: одно на «Линию» и «Как было» (Р-51). `view` — отрезок этого среза. */
+export function shortNote(summary: Summary, view: Extract<PeriodView, { found: true }>, today: DateStr): string {
+  return today <= view.period.to ? view.going || 'идёт' : behindText(summary, view.period, today)
 }
 
 /** Отрезок среза с теми же зерном и концами, что у отрезка экрана. */

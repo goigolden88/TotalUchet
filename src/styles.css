@@ -114,11 +114,180 @@
   gap: 8px;
 }
 
-/* ─── «Сводка» ──────────────────────────────────────────────────────────── */
+/* ─── «Линия» (Р-55) ────────────────────────────────────────────────────── */
 
-.refresh {
-  margin-bottom: 16px;
+/* Черта «Сейчас» и начало «Зовут» — в первом же окне узкого телефона: шапка и планы стоят плотно. */
+.line-view .screen-head {
+  margin-bottom: 8px;
 }
+
+.line-view {
+  overflow-wrap: break-word;
+}
+
+.line__ahead > h2,
+.line__pasts > h2 {
+  margin-bottom: 4px;
+}
+
+.line__ahead > .block.fold--folded {
+  border-bottom: 0;
+}
+
+/* Ось одной линией: узлы стоят вплотную, просветы — внутри них. */
+.line,
+.line__rows,
+.line__rest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.line__node {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  column-gap: 10px;
+}
+
+.line__rail {
+  background: linear-gradient(var(--line), var(--line)) center / 2px 100% no-repeat;
+}
+
+.line__rail::before {
+  content: '';
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 6px auto 0;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.line__when {
+  display: block;
+  padding-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* План: имя приложения мелко и название рядом; не влезли — название строкой ниже. */
+.line__plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  gap: 0 8px;
+  min-height: 44px;
+  color: inherit;
+  line-height: 1.3;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.line__plan > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.line__app,
+.line__note,
+.line__quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.line__name::after {
+  content: '\00a0›';
+  color: var(--muted);
+}
+
+.line__rest {
+  padding: 4px 0 8px;
+  font-size: 14px;
+}
+
+/* Черта «Сейчас». */
+.line__now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 4px 0 8px;
+  padding: 2px 2px 2px 12px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.line__now h2 {
+  margin: 0;
+  color: inherit;
+  font-size: 16px;
+  letter-spacing: 0;
+  line-height: 44px;
+  text-transform: none;
+}
+
+.line__now .btn {
+  padding: 0 12px;
+}
+
+.line__unread {
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+
+.line__pasts {
+  margin-top: 24px;
+}
+
+/* Узел прошлого нажимается целиком: ссылка-заголовок растянута на него. */
+.line__past {
+  position: relative;
+  padding-bottom: 16px;
+}
+
+.line__link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: flex-start;
+  gap: 0 8px;
+  min-height: 28px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.line__link::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.line__link time::after {
+  content: '\00a0›';
+  color: var(--muted);
+}
+
+.line__dates {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.line__row {
+  padding: 2px 0;
+  line-height: 1.4;
+}
+
+.line__quiet {
+  margin: 4px 0 0;
+}
+
+/* ─── Блоки приложений и «Зовут» ────────────────────────────────────────── */
 
 .block h2 {
   margin: 0 0 4px;

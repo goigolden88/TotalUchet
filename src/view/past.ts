@@ -12,11 +12,11 @@ import { addDays, addMonths, formatDate, formatPeriod, monthOf, monthPeriod, wee
 import type { Grain, Metric, PeriodSummary, Value } from '../shared/core/summary.ts'
 import { earliest, latestFirst, latestWith } from './archive.ts'
 import { measureOf } from './block.ts'
-import { behindText, periodHref, type ScreenPeriod } from './periods.ts'
+import { periodHref, shortNote, type ScreenPeriod } from './periods.ts'
 import { labelsFrom, rowChoices } from './rows.ts'
 import { formatValue, type ValueText } from './values.ts'
 
-/** Маршрут экрана: постоянный — на него ведёт «Сводка». */
+/** Маршрут экрана: постоянный — на него ведёт «Экран периода». */
 export const PAST_PATH = '/past'
 
 /** Сколько последних отрезков в ряду, вместе с идущим. */
@@ -138,14 +138,12 @@ function lastPeriods(grain: Grain, today: DateStr): Period[] {
 
 /**
  * Строки отрезка из самого позднего среза, где он есть, и досчитан ли он.
- * Коротко и у прошлой недели: совет открыть приложение даёт «Сводка».
+ * Коротко и у прошлой недели: совет открыть приложение даёт «Экран периода».
  */
 function inLatest(sorted: readonly Seen[], screen: ScreenPeriod): { metrics: PeriodSummary['metrics']; note: string } | null {
   const found = latestWith(sorted, screen)
   if (!found) return null
-  const { seen, view } = found
-  const isGoing = screen.today <= screen.to
-  return { metrics: view.period.metrics, note: isGoing ? view.going || 'идёт' : behindText(seen.summary, view.period, screen.today) }
+  return { metrics: found.view.period.metrics, note: shortNote(found.seen.summary, found.view, screen.today) }
 }
 
 /** Дыра: отрезки идут от свежего к раннему. */
@@ -166,7 +164,7 @@ function holeRow(hole: readonly Period[], grain: Grain): PastRow {
 }
 
 /**
- * Полосы — как на «Сводке» (Р-35): в масштабе наибольшего и только когда
+ * Полосы — как у серии в блоке приложения (Р-35): в масштабе наибольшего и только когда
  * чисел хотя бы два и все в одной единице или валюте. Ноль единицу имеет,
  * а полосы — нет (Р-49).
  */

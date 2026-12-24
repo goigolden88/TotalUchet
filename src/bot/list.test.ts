@@ -10,7 +10,7 @@ const POND: App = { id: 'A2', updatedAt: '2026-09-20T08:00:00.000Z', name: 'Пр
 const GONE: App = { ...SHELF, id: 'A3', name: 'Старое', deleted: true }
 
 describe('список для бота (Р-28)', () => {
-  it('живые приложения в порядке человека, своё название, адрес «Сводки» без хвоста экрана', () => {
+  it('живые приложения в порядке человека, своё название, адрес «Линии» без хвоста экрана', () => {
     const list = botList([SHELF, POND, GONE], 'Мой учёт', 'https://example.org/meta/#/settings')
     expect(list.apps.map((app) => app.name)).toEqual(['Пруд', 'Полка'])
     expect(list.title).toBe('Мой учёт')
@@ -101,8 +101,8 @@ describe('разбор списка — что не так, словами', () 
     expect(parseBotList(JSON.stringify(bad))).toMatchObject({ ok: false, problem: expect.stringMatching(/^приложение 1: /) })
   })
 
-  it('без id и без адреса «Сводки» — не принимается', () => {
+  it('без id и без адреса «Линии» — не принимается', () => {
     expect(parseBotList(JSON.stringify({ ...good, apps: [{ ...SHELF, id: '' }] }))).toEqual({ ok: false, problem: 'приложение 1: нет id' })
-    expect(parseBotList(JSON.stringify({ ...good, summaryUrl: 'ftp://x' }))).toEqual({ ok: false, problem: 'нет адреса «Сводки»' })
+    expect(parseBotList(JSON.stringify({ ...good, summaryUrl: 'ftp://x' }))).toEqual({ ok: false, problem: 'нет адреса «Линии»' })
   })
 })

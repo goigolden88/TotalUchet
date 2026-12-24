@@ -1,5 +1,5 @@
 /**
- * Блок приложения на отрезке — одна сборка на «Сводку» и Телеграм-бота
+ * Блок приложения на отрезке — одна сборка на «Экран периода» и Телеграм-бота
  * (Р-04, Я-33, Р-26).
  *
  * Свежесть, досчитан ли отрезок (Р-39) или «не известно», строки хозяина в его порядке —
@@ -103,7 +103,8 @@ function pastValues(summary: Summary, screen: ScreenPeriod): Map<string, Value> 
   return values
 }
 
-function rowState(value: Value, before: Value | undefined): RowState {
+/** Состояние строки; `before` — та же строка прошлого отрезка, у «Линии» её нет. */
+export function rowState(value: Value, before?: Value): RowState {
   if ('unknown' in value) return 'unknown'
   if ('verdict' in value) return value.verdict === 'open' ? 'open' : 'live'
   const isThere = (each: Value | undefined) => each !== undefined && (measureOf(each)?.amount ?? 0) !== 0

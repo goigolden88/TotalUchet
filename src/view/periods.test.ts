@@ -3,11 +3,11 @@ import { buildSummary, type Summary } from '../shared/core/summary.ts'
 import { shelfSummary, type Session } from '../shared/testing/shelf.ts'
 import {
   CHOICES,
-  DEFAULT_CHOICE,
   findPeriod,
   freshness,
   isOld,
   neighbours,
+  oldBookmark,
   periodFrom,
   periodHref,
   periodName,
@@ -30,8 +30,7 @@ function summaryOn(day: string) {
 }
 
 describe('отрезок экрана (Р-04)', () => {
-  it('по умолчанию — идущая неделя; четыре отрезка от сегодня', () => {
-    expect(DEFAULT_CHOICE).toBe('thisWeek')
+  it('четыре отрезка от сегодня', () => {
     expect(CHOICES.map((item) => item.id)).toEqual(['thisWeek', 'lastWeek', 'lastMonth', 'thisMonth'])
     // 24.09.2026 — четверг.
     const today = '2026-09-24'
@@ -39,6 +38,16 @@ describe('отрезок экрана (Р-04)', () => {
     expect(screenPeriod('lastWeek', today)).toEqual({ grain: 'week', from: '2026-09-14', to: '2026-09-20', today })
     expect(screenPeriod('lastMonth', today)).toEqual({ grain: 'month', from: '2026-08-01', to: '2026-08-31', today })
     expect(screenPeriod('thisMonth', today)).toEqual({ grain: 'month', from: '2026-09-01', to: '2026-09-30', today })
+  })
+
+  it('старая закладка на отрезок — адрес «Экрана периода»; незнакомое и пустое — нет (Р-55)', () => {
+    // 2.01.2027 — суббота: прошлая неделя и прошлый месяц — в прошлом году.
+    const today = '2027-01-02'
+    expect(oldBookmark('thisWeek', today)).toBe('/period?grain=week&from=2026-12-28')
+    expect(oldBookmark('lastWeek', today)).toBe('/period?grain=week&from=2026-12-21')
+    expect(oldBookmark('thisMonth', today)).toBe('/period?grain=month&from=2027-01-01')
+    expect(oldBookmark('lastMonth', today)).toBe('/period?grain=month&from=2026-12-01')
+    for (const value of ['nextYear', '', null]) expect(oldBookmark(value, today)).toBeNull()
   })
 })
 

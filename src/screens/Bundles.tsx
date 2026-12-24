@@ -8,7 +8,7 @@ import { nowIso } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { bundleBrief, formOptions, type ArchiveLabels, type RowOption } from '../view/bundles.ts'
-import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
+import { FAMILY_TAB, LINE_TAB } from './tabs.ts'
 
 type Shared = {
   apps: readonly App[]
@@ -18,7 +18,7 @@ type Shared = {
 
 /**
  * «Семья» → «Связки» (Р-21): связки — записи человека, правятся здесь.
- * `target` — связка, к которой пришли ссылкой со «Сводки»: её форма открыта.
+ * `target` — связка, к которой пришли ссылкой с «Экрана периода»: её форма открыта.
  */
 export function BundlesSection({
   bundles,
@@ -54,8 +54,9 @@ export function BundlesSection({
   return (
     <Fold id="family:bundles" title="Связки" summary={summary} reveal={current !== null}>
       <p className="muted">
-        Связка ставит рядом во вкладке «{SUMMARY_TAB.name}» строки разных приложений про одно и то же. Ничего не
-        складывает и не сравнивает: каждая строка — как её посчитало своё приложение, со своим основанием и датой.
+        Связка ставит рядом строки разных приложений про одно и то же. Видна она на экране недели или месяца: нажми на
+        них во вкладке «{LINE_TAB.name}». Ничего не складывает и не сравнивает: каждая строка — как её посчитало своё
+        приложение, со своим основанием и датой.
       </p>
 
       {bundles.map((bundle) => {

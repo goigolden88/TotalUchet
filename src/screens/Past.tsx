@@ -7,10 +7,10 @@ import { usePlace } from '../ui/usePlace.ts'
 import { useSeen } from '../ui/useSeen.ts'
 import { GRAINS, grainFrom, pastHref, pastView, type PastRow } from '../view/past.ts'
 import type { FromPast } from './Period.tsx'
-import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
+import { FAMILY_TAB, LINE_TAB } from './tabs.ts'
 
 /**
- * «Как было» (Р-51): строка «Сводки» по неделям или месяцам — числами,
+ * «Как было» (Р-51): строка приложения по неделям или месяцам — числами,
  * которые тогда отдало само приложение. Ряд — из архива устройства; чего
  * в нём нет, дочитывается из истории и ложится туда же (Р-52). Без токена —
  * только архив. Приложение, зерно и ключ — в адресе.
@@ -27,7 +27,7 @@ export function Past() {
   const history = useHistory(app, token, day)
   const view = useMemo(() => (seen ? pastView(seen, key, grain, day) : null), [seen, key, grain, day])
 
-  // На «Сводке» строку нажимают где угодно, а ряд читают с начала; «Назад»
+  // На «Экране периода» строку нажимают где угодно, а ряд читают с начала; «Назад»
   // с «Экрана периода» — к той же неделе (Р-54).
   usePlace(apps !== null && seen !== null)
 
@@ -41,8 +41,8 @@ export function Past() {
         </header>
         <p className="stub">
           Строка не нашлась: ссылка старая, приложение убрано во вкладке «{FAMILY_TAB.name}» или его срезов на этом
-          устройстве ещё нет. Вернись на вкладку <Link to={SUMMARY_TAB.to}>«{SUMMARY_TAB.name}»</Link> и нажми на строку
-          там.
+          устройстве ещё нет. Вернись на вкладку <Link to={LINE_TAB.to}>«{LINE_TAB.name}»</Link>, открой там неделю или
+          месяц и нажми на строку приложения.
         </p>
       </div>
     )
@@ -90,7 +90,7 @@ export function Past() {
 }
 
 /**
- * Отрезок ряда — тем же видом, что строка «Сводки»; вместо подписи — даты.
+ * Отрезок ряда — тем же видом, что строка в блоке приложения; вместо подписи — даты.
  * Строка целиком — ссылка на «Экран периода» (Р-54); дыра из нескольких
  * отрезков — нет. `past` — адрес этого ряда.
  */
