@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { App } from '../app/model.ts'
 import { DEFAULT_TITLE } from '../ui/title.ts'
-import { botList, listText, parseBotList } from './list.ts'
+import { botList, isListStale, listCore, listText, parseBotList } from './list.ts'
 import { LAST_DAYS } from './schedule.ts'
 
 /** Выдуманные приложения (Р-01). */
@@ -38,6 +38,41 @@ describe('список для бота (Р-28)', () => {
   it('в файле — ни токена, ни архива, ни связок', () => {
     const text = listText(botList([SHELF], '', 'https://example.org/meta/'))
     expect(Object.keys(JSON.parse(text))).toEqual(['kind', 'version', 'title', 'summaryUrl', 'lastDay', 'apps'])
+  })
+})
+
+describe('устарел ли список бота (Р-49)', () => {
+  const URL = 'https://example.org/meta/'
+  const list = botList([SHELF, POND], 'Мой учёт', URL, 'saturday')
+  const got = listCore(list)
+
+  it('скачан такой же — нет; только `updatedAt` или число порядка при тех же местах — тоже нет', () => {
+    expect(isListStale(list, got)).toBe(false)
+    const touched = [{ ...SHELF, updatedAt: '2026-12-24T08:00:00.000Z', order: 5 }, POND]
+    expect(isListStale(botList(touched, 'Мой учёт', URL, 'saturday'), got)).toBe(false)
+  })
+
+  it('другой день, своё название, адрес — да', () => {
+    expect(isListStale(botList([SHELF, POND], 'Мой учёт', URL, 'friday'), got)).toBe(true)
+    expect(isListStale(botList([SHELF, POND], 'Другое', URL, 'saturday'), got)).toBe(true)
+    expect(isListStale(botList([SHELF, POND], 'Мой учёт', 'https://example.org/other/', 'saturday'), got)).toBe(true)
+  })
+
+  it.each([
+    ['имя', [{ ...SHELF, name: 'Шкаф' }, POND]],
+    ['репозиторий', [{ ...SHELF, dataRepo: 'someone/other-data' }, POND]],
+    ['сайт', [{ ...SHELF, site: 'https://example.org/other/' }, POND]],
+    ['порядок', [{ ...SHELF, order: 0 }, POND]],
+    ['убрано', [POND]],
+    ['добавлено', [SHELF, POND, { ...SHELF, id: 'A4', name: 'Ручей', order: 3 }]],
+  ])('приложения: другое — %s — да', (_, apps) => {
+    expect(isListStale(botList(apps, 'Мой учёт', URL, 'saturday'), got)).toBe(true)
+  })
+
+  it('ничего не скачано: день не меняли — нет; сменили — да; вернули — нет, что бы ни стало с приложениями', () => {
+    expect(isListStale(list, null)).toBe(false)
+    expect(isListStale(list, { lastDay: 'sunday' })).toBe(true)
+    expect(isListStale(botList([SHELF], 'Другое', URL, 'sunday'), { lastDay: 'sunday' })).toBe(false)
   })
 })
 

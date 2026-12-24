@@ -45,11 +45,16 @@ function placeInWeek(day: DateStr): number {
   return daysBetween(weekStart(day), day)
 }
 
+/** 1-е число — утро сводки прошлого месяца. */
+function isFirstDay(day: DateStr): boolean {
+  return day.endsWith('-01')
+}
+
 /** Отрезки, чьё утро — сегодня: неделя — на следующий день после выбранного, месяц — 1-го числа. Сначала неделя. */
 export function dueToday(lastDay: LastDay, today: DateStr): BotChoice[] {
   const due: BotChoice[] = []
   if (placeInWeek(addDays(today, -1)) === infoOf(lastDay).day) due.push(lastDay === 'sunday' ? 'lastWeek' : 'thisWeek')
-  if (today.endsWith('-01')) due.push('lastMonth')
+  if (isFirstDay(today)) due.push('lastMonth')
   return due
 }
 
@@ -65,11 +70,12 @@ export type Today =
 
 /**
  * Что делать при ежедневном запуске. Список не читается — выбранного дня не
- * узнать: говорим раз в неделю, по понедельникам, а не каждое утро.
+ * узнать: говорим по понедельникам и 1-го числа, когда ждут сводку месяца
+ * (Р-49), а не каждое утро.
  */
 export function planToday(parsed: ParsedList, today: DateStr): Today {
   if (!parsed.ok) {
-    if (placeInWeek(today) === 0) return { kind: 'problem', problem: parsed.problem }
+    if (placeInWeek(today) === 0 || isFirstDay(today)) return { kind: 'problem', problem: parsed.problem }
     return { kind: 'quiet', log: `${QUIET}; список приложений не читается: ${parsed.brief ?? parsed.problem}` }
   }
   const choices = dueToday(parsed.list.lastDay, today)

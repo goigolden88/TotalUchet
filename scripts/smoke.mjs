@@ -465,7 +465,16 @@ function expectedReading(choice) {
  * приложения, название и адрес «Сводки» — ни токена, ни срезов, ни связок.
  * Разбирается той же функцией, что у бота. По какой день собирать неделю
  * (Р-44): выбрана суббота — подсказка про воскресенье, в файле суббота.
+ * Напоминание скачать заново стоит, пока нужный список отличается
+ * от скачанного здесь (Р-49).
  */
+const STALE_LIST = 'Скачай список заново'
+
+async function pickDay(day) {
+  await act(`setOption(document.querySelector('select[name=lastDay]'), ${JSON.stringify(day)});`)
+  await sleep(300)
+}
+
 async function botList() {
   await go('/settings')
   await act(`byText('button', 'Телеграм-бот').click();`)
@@ -477,21 +486,53 @@ async function botList() {
     (await run(`[...document.querySelectorAll('select[name=lastDay] option')].map((el) => el.textContent).join(',')`)) ===
       LAST_DAYS.map((item) => item.label).join(','),
   )
-  await act(`setOption(document.querySelector('select[name=lastDay]'), 'saturday');`)
-  await sleep(300)
+  check('«Телеграм-бот»: не скачивал и день не менял — напоминания нет', !has(before, STALE_LIST) && has(before, 'список — файлом'))
+  await pickDay('saturday')
   const picked = await screen()
   check(
     '«Телеграм-бот»: суббота — подсказка с воскресеньем и датами, сказано скачать заново',
-    has(picked, 'Придёт в воскресенье утром') && has(picked, lastDayHint('saturday', DAY)) && has(picked, 'Скачай список заново'),
+    has(picked, 'Придёт в воскресенье утром') && has(picked, lastDayHint('saturday', DAY)) && has(picked, STALE_LIST),
     line(picked, 'Придёт в'),
   )
-  // Ушёл с экрана и вернулся — выбор на месте: помнит устройство.
+  // Ушёл с экрана и вернулся — выбор и напоминание на месте: помнит устройство (Р-49).
   await go('/')
   await go('/settings')
   check('«Телеграм-бот»: выбор помнит устройство', (await run(`document.querySelector('select[name=lastDay]')?.value`)) === 'saturday')
+  check('«Телеграм-бот»: ушёл и вернулся — напоминание на месте', has(await screen(), STALE_LIST))
+  await send('Page.reload')
+  await sleep(2000)
+  check('«Телеграм-бот»: и после перезапуска', has(await screen(), STALE_LIST))
+  await act(`byText('button', 'Телеграм-бот').click();`)
+  await sleep(300)
+  const shut = await screen()
+  check('«Телеграм-бот»: свёрнут — «список устарел»', /Телеграм-бот\s*·\s*список устарел/i.test(shut) && !has(shut, STALE_LIST), line(shut, 'Телеграм-бот'))
+  await act(`byText('button', 'Телеграм-бот').click();`)
+  await sleep(300)
+  await pickDay(DEFAULT_LAST_DAY)
+  check('«Телеграм-бот»: не скачивал и вернул прежний день — напоминания нет', !has(await screen(), STALE_LIST))
+  await pickDay('saturday')
+  check('«Телеграм-бот»: снова суббота — напоминание вернулось', has(await screen(), STALE_LIST))
   await act(`byText('button', 'Скачать список для бота').click();`)
   await sleep(1000)
-  check('«Телеграм-бот»: список сохранён', has(await screen(), 'положи его в репозиторий бота'))
+  const given = await screen()
+  check('«Телеграм-бот»: список сохранён', has(given, 'положи его в репозиторий бота'))
+  check('«Телеграм-бот»: скачал — напоминание исчезло', !has(given, STALE_LIST) && has(given, 'список — файлом'))
+  await go('/')
+  await go('/settings')
+  check('«Телеграм-бот»: и не появилось, когда вернулся', has(await screen(), 'Скачать список для бота') && !has(await screen(), STALE_LIST))
+  await pickDay('friday')
+  check('«Телеграм-бот»: день не тот, что в скачанном, — напоминание', has(await screen(), STALE_LIST))
+  await pickDay('saturday')
+  check('«Телеграм-бот»: вернул день скачанного — исчезло', !has(await screen(), STALE_LIST))
+  // Своё название — тоже в списке: сменил — устарел, «Как было» — нет. Раздел «Название» раскрыт шагом раньше.
+  await act(`set(document.querySelector('input[name=title]'), 'Моя неделя'); saveTitle();`)
+  await sleep(500)
+  check('«Телеграм-бот»: другое название — напоминание', has(await screen(), STALE_LIST))
+  await act(`byText('button', 'Как было').click();`)
+  await sleep(200)
+  await act(`saveTitle();`)
+  await sleep(500)
+  check('«Телеграм-бот»: прежнее название — исчезло', !has(await screen(), STALE_LIST))
   const file = join(profile, LIST_FILE)
   const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
   const parsed = text ? parseBotList(text) : { ok: false, problem: 'файла нет' }
