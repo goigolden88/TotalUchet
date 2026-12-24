@@ -32,6 +32,7 @@ import { buildSummary, SUMMARY_PATH, summaryFile, summaryPeriods } from '../src/
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { STALE_TITLE } from '../src/view/attention.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE, NOTHING_LIVE } from '../src/view/division.ts'
+import { HOLE } from '../src/view/past.ts'
 import { CHOICES } from '../src/view/periods.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -149,6 +150,48 @@ function pondFiles() {
 }
 
 /**
+ * Архив «Пруда» для «Как было» (Р-51): срезы прошлых недель, день расчёта —
+ * минуты прошлой и идущей недели, прошлого и идущего месяца. Между ними —
+ * дыра в одну неделю и в две подряд; `null` — строки в срезе нет, слова —
+ * «не известно» хозяина.
+ */
+const PAST_KEY = 'pond.group.пруд 2.0'
+const PAST_LABEL = 'Пруд 2.0'
+const POND_ARCHIVE = [
+  ['2026-12-02', [310, 95, 1040, 95]],
+  ['2026-11-11', [180, 45, 615, 225]],
+  ['2026-10-14', [0, 130, 870, 260]],
+  ['2026-10-07', [null, 60, 870, 60]],
+  ['2026-09-30', ['прогулок не записывали', 75, 450, 795]],
+].map(([day, minutes]) => {
+  const periods = summaryPeriods(day).map((period, index) => {
+    const said = minutes[index]
+    const value = typeof said === 'string' ? { unknown: 'no-data', text: said } : { n: said, unit: 'minutes' }
+    const row = said === null ? { key: 'pond.total', label: 'Всего у пруда', value: { n: 60, unit: 'minutes' } } : { key: PAST_KEY, label: PAST_LABEL, value }
+    return { ...period, through: period.to >= day ? day : null, metrics: [{ ...row, basis: 'по записям прогулок' }] }
+  })
+  return buildSummary({ periods, attention: [] }, {}, day)
+})
+
+/** Положить архив «Пруда» в базу: приложение находится по имени, `id` записи — как у `seenId`. */
+const ADD_ARCHIVE = `new Promise((resolve, reject) => {
+  const open = indexedDB.open(${JSON.stringify(config.dbName)});
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction(['apps', 'seen'], 'readwrite');
+    tx.objectStore('apps').getAll().onsuccess = (event) => {
+      const app = event.target.result.find((each) => each.name === 'Пруд').id;
+      for (const summary of ${JSON.stringify(POND_ARCHIVE)}) {
+        const at = summary.computedOn + 'T09:00:00.000Z';
+        tx.objectStore('seen').put({ id: app + ':' + summary.computedOn, updatedAt: at, app, computedOn: summary.computedOn, readAt: at, sha: summary.computedOn, summary });
+      }
+    };
+    tx.oncomplete = () => { open.result.close(); resolve(true); };
+    tx.onerror = () => reject(tx.error);
+  };
+})`
+
+/**
  * «Луг»: не открывали с прошлой недели, а данные прошлого месяца кончаются
  * на середине — закончившиеся отрезки не досчитаны, каждый по-своему (Р-39).
  */
@@ -219,6 +262,9 @@ const ASLEEP_READY = `document.querySelector('.refresh button')?.disabled === fa
 /** Выбрать отрезок на «Сводке» — подпись из кода экрана. */
 const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) => choice.id === id).label)}).click();`
 
+/** Нажать на «Сводке» строку с архивом — открыть «Как было» (Р-51). */
+const OPEN_PAST = `[...document.querySelectorAll('a.metric__link')].find((el) => el.innerText.startsWith(${JSON.stringify(PAST_LABEL)})).click();`
+
 /** На странице есть эти слова. */
 const says = (words) => `document.querySelector('#root').innerText.includes(${JSON.stringify(words)})`
 
@@ -262,6 +308,16 @@ const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
   { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
   { name: 'month', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `document.querySelector('.bar__fill')` },
+  { name: 'past-weeks', hash: '/', apps: true, ready: SUMMARY_READY, then: OPEN_PAST, opened: `document.querySelector('.past .bar__fill') && ${says(HOLE.week.many)}` },
+  {
+    name: 'past-months',
+    hash: '/',
+    apps: true,
+    ready: SUMMARY_READY,
+    then: `${OPEN_PAST} setTimeout(() => byText('button', 'Месяцы').click(), 200);`,
+    opened: `document.querySelector('.past .bar__fill') && ${says('1–31 октября 2026')}`,
+  },
+  { name: 'past-lost', hash: '/past?app=nowhere&key=gone', apps: true, ready: `document.querySelector('.past .stub')` },
   // После перерыва (Я-59): обновления — одной строкой, «Сводка» под ней. За собой убирает «Понятно».
   { name: 'updates', hash: '/', apps: true, ready: SUMMARY_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${SUMMARY_READY}`, after: `byText('button', 'Понятно').click();` },
   { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
@@ -509,8 +565,8 @@ function measure(width) {
       outside.add(el)
     }
 
-    // «Спросить ИИ» — кнопки и чипы, выпадающие списки — под палец, не ниже 44 px.
-    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select')) {
+    // «Спросить ИИ» — кнопки и чипы, выпадающие списки, строки «Сводки» и «Как было» — под палец, не ниже 44 px.
+    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select, .metric__link, .past .switch__btn')) {
       found.push({ what: 'ниже 44 px', element: name(el), over: Math.ceil(44 - box.height) })
     }
 
@@ -666,6 +722,7 @@ async function addData() {
   // Срезы прочитаны и легли в архив: экран один и тот же, снимают его одного или со всеми.
   await act(`location.hash = '/';`)
   if (!(await waitFor(SUMMARY_READY))) throw new Error('Выдуманные срезы не прочитались')
+  await run(ADD_ARCHIVE)
 }
 
 /** Часы страницы стоят: `new Date()` и `Date.now()` — всегда `NOW`. */

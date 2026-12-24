@@ -151,7 +151,7 @@ function barOf(metric: Metric, scales: ReadonlyMap<Metric, number>): number | nu
  * единице, деньги — в своей валюте; вердикт и «не известно» — не величина.
  * Единицы чисел и коды валют не пересекаются: `money:` впереди.
  */
-function measureOf(value: Value): { amount: number; unit: string } | null {
+export function measureOf(value: Value): { amount: number; unit: string } | null {
   if ('n' in value) return { amount: value.n, unit: value.unit }
   if ('money' in value) return { amount: value.money, unit: `money:${value.currency}` }
   return null

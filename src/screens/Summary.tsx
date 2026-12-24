@@ -1,11 +1,11 @@
-import { Fragment, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Fragment, useMemo } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { App } from '../app/model.ts'
 import { askHref, spanLabel } from '../ask/span.ts'
 import { CHANGES } from '../changes.ts'
 import { brief, isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { formatDateLong, formatPeriod } from '../shared/core/dates.ts'
-import type { NameList, Summary as Slice } from '../shared/core/summary.ts'
+import type { Grain, NameList, Summary as Slice } from '../shared/core/summary.ts'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
@@ -17,7 +17,8 @@ import { useTitle } from '../ui/useTitle.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem } from '../view/attention.ts'
 import { splitRows, type Block, type BlockRow } from '../view/block.ts'
 import { ASLEEP_TITLE, divide, EMPTY_TITLE, nothingLiveText, placedName, unreadApps, type Placed } from '../view/division.ts'
-import { CHOICES, DEFAULT_CHOICE, screenPeriod, type Choice } from '../view/periods.ts'
+import { pastHref } from '../view/past.ts'
+import { choiceFrom, CHOICES, screenPeriod } from '../view/periods.ts'
 import { BundleBlock } from './Bundles.tsx'
 import { Head } from './Head.tsx'
 import { NoToken } from './NoToken.tsx'
@@ -47,7 +48,9 @@ export function Summary() {
   const bundles = useBundles()
   const archive = useArchiveLabels(bundles)
 
-  const [choice, setChoice] = useState<Choice>(DEFAULT_CHOICE)
+  // Отрезок — в адресе: «Назад» с «Как было» возвращает к тому же (Р-51).
+  const [params, setParams] = useSearchParams()
+  const choice = choiceFrom(params.get('period'))
 
   const screen = screenPeriod(choice, day)
   const latest = useMemo(() => {
@@ -141,7 +144,7 @@ export function Summary() {
                 type="button"
                 className={item.id === choice ? 'switch__btn switch__btn--on' : 'switch__btn'}
                 aria-pressed={item.id === choice}
-                onClick={() => setChoice(item.id)}
+                onClick={() => setParams({ period: item.id }, { replace: true })}
               >
                 {item.label}
               </button>
@@ -155,13 +158,13 @@ export function Summary() {
 
           {nothingLive && <p className="muted period">{nothingLive}</p>}
           {division.live.map(({ app, block, beside }) => (
-            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} beside={beside} />
+            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grain={screen.grain} beside={beside} />
           ))}
           {division.unseen.map((app) => (
-            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={null} />
+            <AppBlock key={app.id} app={app} state={states.get(app.id)} block={null} grain={screen.grain} />
           ))}
-          <QuietGroup id="summary:empty" title={EMPTY_TITLE} placed={division.empty} states={states} />
-          <QuietGroup id="summary:asleep" title={ASLEEP_TITLE} placed={division.asleep} states={states} />
+          <QuietGroup id="summary:empty" title={EMPTY_TITLE} placed={division.empty} states={states} grain={screen.grain} />
+          <QuietGroup id="summary:asleep" title={ASLEEP_TITLE} placed={division.asleep} states={states} grain={screen.grain} />
         </>
       )}
     </>
@@ -201,11 +204,13 @@ function QuietGroup({
   title,
   placed,
   states,
+  grain,
 }: {
   id: string
   title: string
   placed: readonly Placed[]
   states: ReadonlyMap<string, AppState>
+  grain: Grain
 }) {
   if (placed.length === 0) return null
   const names = placed.map((each, index) => {
@@ -221,7 +226,7 @@ function QuietGroup({
   return (
     <Fold id={id} title={title} summary={names} folded>
       {placed.map(({ app, block }) => (
-        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grouped />
+        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grain={grain} grouped />
       ))}
     </Fold>
   )
@@ -237,12 +242,14 @@ function AppBlock({
   app,
   state,
   block,
+  grain,
   beside = '',
   grouped = false,
 }: {
   app: App
   state: AppState | undefined
   block: Block | null
+  grain: Grain
   beside?: string
   grouped?: boolean
 }) {
@@ -264,11 +271,11 @@ function AppBlock({
           {body.kind === 'unknown' ? (
             <p className="muted">{body.text}</p>
           ) : (
-            <Rows rows={shown} />
+            <Rows rows={shown} app={app.id} grain={grain} />
           )}
           {rest && (
             <Fold id={`summary:app:${app.id}:rest`} title={rest.title} folded sub>
-              <Rows rows={rest.rows} />
+              <Rows rows={rest.rows} app={app.id} grain={grain} />
             </Fold>
           )}
         </>
@@ -278,23 +285,28 @@ function AppBlock({
   )
 }
 
-/** Строки хозяина: подпись и значение, под значением — прошлый отрезок (Р-45), полоса, основание. */
-function Rows({ rows }: { rows: readonly BlockRow[] }) {
+/**
+ * Строки хозяина: подпись и значение, под значением — прошлый отрезок (Р-45),
+ * полоса, основание. Строка целиком — ссылка на её же ряд, «Как было» (Р-51).
+ */
+function Rows({ rows, app, grain }: { rows: readonly BlockRow[]; app: string; grain: Grain }) {
   return (
     <ul className="plain metrics">
       {rows.map((row) => (
-        <li key={row.key} className="metric">
-          <div className="metric__row">
-            <span>{row.label}</span>
-            <span className={row.value.muted ? 'metric__value muted' : 'metric__value'}>{row.value.text}</span>
-          </div>
-          {row.past && <div className="metric__past">{row.past}</div>}
-          {row.bar !== null && (
-            <div className="bar" aria-hidden="true">
-              <div className="bar__fill" style={{ width: `${row.bar * 100}%` }} />
+        <li key={row.key} className="metric metric--open">
+          <Link className="metric__link" to={pastHref(app, grain, row.key)}>
+            <div className="metric__row">
+              <span>{row.label}</span>
+              <span className={row.value.muted ? 'metric__value muted' : 'metric__value'}>{row.value.text}</span>
             </div>
-          )}
-          <div className="basis">{row.basis}</div>
+            {row.past && <div className="metric__past">{row.past}</div>}
+            {row.bar !== null && (
+              <div className="bar" aria-hidden="true">
+                <div className="bar__fill" style={{ width: `${row.bar * 100}%` }} />
+              </div>
+            )}
+            <div className="basis">{row.basis}</div>
+          </Link>
         </li>
       ))}
     </ul>

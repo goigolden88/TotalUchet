@@ -24,6 +24,11 @@ export type Choice = (typeof CHOICES)[number]['id']
 /** По умолчанию — идущая неделя (Р-04). */
 export const DEFAULT_CHOICE: Choice = 'thisWeek'
 
+/** Отрезок из адреса «Сводки» (Р-51); незнакомый или пустой — по умолчанию. */
+export function choiceFrom(value: string | null): Choice {
+  return CHOICES.find((item) => item.id === value)?.id ?? DEFAULT_CHOICE
+}
+
 /** Отрезок экрана и день, от которого он посчитан: по нему видно, идёт отрезок или закончился (Р-39). */
 export type ScreenPeriod = SummaryPeriod & { today: DateStr }
 

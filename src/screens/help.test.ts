@@ -41,6 +41,7 @@ describe('справка', () => {
     const sections = helpSections(TITLE)
     expect(sections.map((section) => section.title)).toEqual([
       SUMMARY_TAB.name,
+      'Как было',
       FAMILY_TAB.name,
       'Связки',
       'Спросить ИИ',
