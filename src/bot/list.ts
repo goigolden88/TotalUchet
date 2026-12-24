@@ -55,6 +55,40 @@ export function listText(list: BotList): string {
   return `${JSON.stringify(list, null, 2)}\n`
 }
 
+/** Что в списке важно боту: без времени правки и `id`, приложения — по местам, а не по числам порядка. */
+export type ListCore = Pick<BotList, 'title' | 'summaryUrl' | 'lastDay'> & { apps: Pick<App, 'name' | 'dataRepo' | 'site'>[] }
+
+/**
+ * С каким списком бот работает, насколько это знает устройство (Р-49):
+ * последний скачанный здесь — или, пока здесь не скачивали, только день,
+ * который стоял до первой смены.
+ */
+export type KnownList = ListCore | Pick<ListCore, 'lastDay'>
+
+export function listCore({ title, summaryUrl, lastDay, apps }: BotList): ListCore {
+  return { title, summaryUrl, lastDay, apps: apps.map(({ name, dataRepo, site }) => ({ name, dataRepo, site })) }
+}
+
+/**
+ * Пора ли скачать список заново: нужный боту отличается от известного.
+ * `null` — не скачивали и день не меняли: бота могли завести с другого
+ * устройства, напоминать не о чем.
+ */
+export function isListStale(needed: BotList, known: KnownList | null): boolean {
+  if (known === null) return false
+  if (needed.lastDay !== known.lastDay) return true
+  if (!('apps' in known)) return false
+  return (
+    needed.title !== known.title ||
+    needed.summaryUrl !== known.summaryUrl ||
+    needed.apps.length !== known.apps.length ||
+    needed.apps.some((app, index) => {
+      const was = known.apps[index]
+      return app.name !== was?.name || app.dataRepo !== was.dataRepo || app.site !== was.site
+    })
+  )
+}
+
 /**
  * `problem` — человеку в чат. Она бывает со словами из самого файла —
  * именем репозитория; тогда для лога есть `brief`, без них (Я-33, Р-01).

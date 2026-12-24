@@ -48,12 +48,15 @@ describe('что слать сегодня (Р-44)', () => {
     expect(planToday(old, '2026-12-13')).toEqual({ kind: 'quiet', log: QUIET })
   })
 
-  it('сломанный список: в понедельник — сказать, в среду и 1-го числа — тишина с причиной', () => {
+  it('сломанный список: в понедельник и 1-го числа — сказать, в среду и 2-го — тишина с причиной (Р-49)', () => {
     const broken = parseBotList('{')
-    expect(planToday(broken, MONDAY)).toEqual({ kind: 'problem', problem: 'файл — не JSON' })
+    const problem = { kind: 'problem', problem: 'файл — не JSON' }
+    expect(planToday(broken, MONDAY)).toEqual(problem)
+    // 01.01.2027 — пятница, 02.01.2027 — суббота.
+    expect(planToday(broken, '2027-01-01')).toEqual(problem)
     const quiet = { kind: 'quiet', log: `${QUIET}; список приложений не читается: файл — не JSON` }
     expect(planToday(broken, WEDNESDAY)).toEqual(quiet)
-    expect(planToday(broken, '2027-01-01')).toEqual(quiet)
+    expect(planToday(broken, '2027-01-02')).toEqual(quiet)
   })
 
   it('причина в логе — без слов из файла (Я-33, Р-01)', () => {

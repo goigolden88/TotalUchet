@@ -221,6 +221,18 @@ const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) 
 /** На странице есть эти слова. */
 const says = (words) => `document.querySelector('#root').innerText.includes(${JSON.stringify(words)})`
 
+/** «Настройки»: виден один раздел «Телеграм-бот», раскрыт, выбрана суббота. */
+const BOT_SATURDAY = `
+  const bot = byText('button', 'Телеграм-бот');
+  for (const block of document.querySelectorAll('section.block')) if (!block.contains(bot)) block.style.display = 'none';
+  if (bot.getAttribute('aria-expanded') === 'false') bot.click();
+  setTimeout(() => {
+    const day = document.querySelector('select[name=lastDay]');
+    day.value = 'saturday';
+    day.dispatchEvent(new Event('change', { bubbles: true }));
+  }, 200);
+`
+
 /**
  * Экраны по порядку. `ready` — признак, что экран открылся; `then` — что
  * нажать после; `opened` — признак, что нажатое сработало. Без `apps` —
@@ -250,17 +262,17 @@ const SCREENS = [
     hash: '/settings',
     apps: true,
     ready: `byText('button', 'Телеграм-бот')`,
-    then: `
-      const bot = byText('button', 'Телеграм-бот');
-      for (const block of document.querySelectorAll('section.block')) if (!block.contains(bot)) block.style.display = 'none';
-      if (bot.getAttribute('aria-expanded') === 'false') bot.click();
-      setTimeout(() => {
-        const day = document.querySelector('select[name=lastDay]');
-        day.value = 'saturday';
-        day.dispatchEvent(new Event('change', { bubbles: true }));
-      }, 200);
-    `,
-    opened: says('Скачай список заново'),
+    then: BOT_SATURDAY,
+    opened: `${says('Скачай список заново')} && ${says('список устарел')}`,
+  },
+  // Он же свёрнутый: у заголовка — «список устарел» (Р-49).
+  {
+    name: 'settings-bot-folded',
+    hash: '/settings',
+    apps: true,
+    ready: `byText('button', 'Телеграм-бот')`,
+    then: `${BOT_SATURDAY} setTimeout(() => bot.click(), 600);`,
+    opened: `${says('список устарел')} && byText('button', 'Телеграм-бот').getAttribute('aria-expanded') === 'false'`,
   },
   { name: 'ask', hash: askHref('year'), apps: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('снято: внутри деньги')}` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
