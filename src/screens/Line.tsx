@@ -104,10 +104,10 @@ function Ahead({ ahead: { near, far, rest } }: { ahead: PlansAhead }) {
       <h2 id="line-ahead">Впереди</h2>
       {isNone && <p className="muted">{NO_PLANS}</p>}
       {far ? (
-        <Fold id="line:far" title={far.title} folded>
+        <Fold id="line:far" title={far.title} folded sub>
           {far.months.map(({ month, name, nodes }) => (
             <div key={month}>
-              <h3 className="unit__name">{name}</h3>
+              <h4 className="unit__name">{name}</h4>
               <PlanNodes nodes={nodes} />
             </div>
           ))}

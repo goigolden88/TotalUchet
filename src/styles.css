@@ -130,7 +130,9 @@
   margin-bottom: 4px;
 }
 
-.line__ahead > .block.fold--folded {
+/* Свёрнутое внутри ленты — её же строка: оглавления с линиями здесь нет. */
+.line__ahead > .block.fold--folded,
+.line__body > .block.fold--folded {
   border-bottom: 0;
 }
 
@@ -179,6 +181,7 @@
   align-content: center;
   gap: 0 8px;
   min-height: 44px;
+  padding: 4px 0;
   color: inherit;
   line-height: 1.3;
   text-decoration: none;
@@ -246,7 +249,13 @@
 /* Узел прошлого нажимается целиком: ссылка-заголовок растянута на него. */
 .line__past {
   position: relative;
+  min-height: 44px;
   padding-bottom: 16px;
+}
+
+/* Под узлом — его же «По неделям»: ближе, чем соседний узел. */
+.line__past:has(+ .block) {
+  padding-bottom: 0;
 }
 
 .line__link {
