@@ -251,8 +251,8 @@ const SCREENS = [
   },
   { name: 'ask', hash: askHref('year'), apps: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('снято: внутри деньги')}` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
-  { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('посчитано только по') },
-  { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('данные только по') },
+  { name: 'last-week', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastWeek'), opened: says('а посчитана не до конца — открой') },
+  { name: 'last-month', hash: '/', apps: true, stale: true, ready: SUMMARY_READY, then: choose('lastMonth'), opened: says('а данные только по') },
   { name: 'calls-stale', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `byText('button', ${JSON.stringify(STALE_TITLE)})` },
   { name: 'divided', hash: '/', apps: true, longAgo: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `byText('button', ${JSON.stringify(EMPTY_TITLE)})` },
   // Последними: свежие приложения убраны из «Семьи», остались только давние — живых нет.
