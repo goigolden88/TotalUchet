@@ -2,23 +2,27 @@ import { useLayoutEffect, useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useReading } from '../ui/reading.tsx'
+import { useHistory } from '../ui/useHistory.ts'
 import { useSeen } from '../ui/useSeen.ts'
 import { GRAINS, grainFrom, pastView, type PastRow } from '../view/past.ts'
 import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
 
 /**
  * «Как было» (Р-51): строка «Сводки» по неделям или месяцам — числами,
- * которые тогда отдало само приложение. Читается только архив устройства:
- * ни сети, ни токена экран не просит. Приложение, зерно и ключ — в адресе.
+ * которые тогда отдало само приложение. Ряд — из архива устройства; чего
+ * в нём нет, дочитывается из истории и ложится туда же (Р-52). Без токена —
+ * только архив. Приложение, зерно и ключ — в адресе.
  */
 export function Past() {
   const day = useToday()
-  const { apps } = useReading()
+  const { apps, token } = useReading()
   const [params, setParams] = useSearchParams()
   const id = params.get('app') ?? ''
   const key = params.get('key') ?? ''
   const grain = grainFrom(params.get('grain'))
+  const app = apps?.find((each) => each.id === id)
   const seen = useSeen(id)
+  const history = useHistory(app, token, day)
   const view = useMemo(() => (seen ? pastView(seen, key, grain, day) : null), [seen, key, grain, day])
 
   // На «Сводке» строку нажимают где угодно, а ряд читают с начала. Скобки нужны:
@@ -28,7 +32,6 @@ export function Past() {
   }, [])
 
   if (!apps || !seen) return null
-  const app = apps.find((each) => each.id === id)
 
   if (!app || !view) {
     return (
@@ -65,6 +68,16 @@ export function Past() {
           </button>
         ))}
       </div>
+      {history.reading && (
+        <p className="muted" role="status">
+          Дочитываю прежние недели…
+        </p>
+      )}
+      {history.failed && (
+        <p className={history.failed.failure === 'offline' ? 'past__failed muted' : 'past__failed error'}>
+          Прежние недели не дочитаны: {history.failed.text}
+        </p>
+      )}
       <p className="muted">Числа — как их посчитало приложение тогда. Правки задним числом сюда не попадают.</p>
 
       <ul className="plain metrics">

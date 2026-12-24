@@ -265,8 +265,14 @@ const choose = (id) => `byText('button', ${JSON.stringify(CHOICES.find((choice) 
 /** Нажать на «Сводке» строку с архивом — открыть «Как было» (Р-51). */
 const OPEN_PAST = `[...document.querySelectorAll('a.metric__link')].find((el) => el.innerText.startsWith(${JSON.stringify(PAST_LABEL)})).click();`
 
+/** То же у «Полки»: её прежние недели не прочитаны (Р-52). */
+const OPEN_SHELF_PAST = `byText('button', 'Полка').closest('section').querySelector('a.metric__link').click();`
+
 /** На странице есть эти слова. */
 const says = (words) => `document.querySelector('#root').innerText.includes(${JSON.stringify(words)})`
+
+/** «Как было»: прежние недели дочитаны (Р-52). */
+const READ_OUT = `!document.querySelector('.past [role=status]')`
 
 /** «Настройки»: виден один раздел «Телеграм-бот», раскрыт, выбрана суббота. */
 const BOT_SATURDAY = `
@@ -302,21 +308,25 @@ const UNREAD_CHANGES = `
  * не открытым: такие экраны — последними, остальные его не видят. `longAgo` —
  * ещё и с «Рощей» и «Оврагом», не открытыми два месяца (Р-42), и «Ручьём»
  * с одними нулями (Р-45); `onlyLongAgo` — только с ними; `unread` — с ними
- * и двумя непрочитанными (Р-48).
+ * и двумя непрочитанными (Р-48). `history` — что GitHub отвечает на запросы
+ * истории среза: `hold` — молчит, `refuse` — отказывает; нет — отвечает.
  */
 const SCREENS = [
   { name: 'empty', hash: '/', ready: `document.querySelector('.stub')` },
   { name: 'week', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisWeek'), opened: `document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
   { name: 'month', hash: '/', apps: true, ready: SUMMARY_READY, then: choose('thisMonth'), opened: `document.querySelector('.bar__fill')` },
-  { name: 'past-weeks', hash: '/', apps: true, ready: SUMMARY_READY, then: OPEN_PAST, opened: `document.querySelector('.past .bar__fill') && ${says(HOLE.week.many)}` },
+  { name: 'past-weeks', hash: '/', apps: true, ready: SUMMARY_READY, then: OPEN_PAST, opened: `document.querySelector('.past .bar__fill') && ${says(HOLE.week.many)} && ${READ_OUT}` },
   {
     name: 'past-months',
     hash: '/',
     apps: true,
     ready: SUMMARY_READY,
     then: `${OPEN_PAST} setTimeout(() => byText('button', 'Месяцы').click(), 200);`,
-    opened: `document.querySelector('.past .bar__fill') && ${says('1–31 октября 2026')}`,
+    opened: `document.querySelector('.past .bar__fill') && ${says('1–31 октября 2026')} && ${READ_OUT}`,
   },
+  // Прежние недели «Полки» (Р-52): ответы придержаны — «Дочитываю…», потом отпущены отказом — причина с именем репозитория.
+  { name: 'past-reading', hash: '/', apps: true, history: 'hold', ready: SUMMARY_READY, then: OPEN_SHELF_PAST, opened: says('Дочитываю прежние недели…') },
+  { name: 'past-failed', hash: '/', apps: true, history: 'refuse', ready: SUMMARY_READY, then: OPEN_SHELF_PAST, opened: `document.querySelector('.past__failed')` },
   { name: 'past-lost', hash: '/past?app=nowhere&key=gone', apps: true, ready: `document.querySelector('.past .stub')` },
   // После перерыва (Я-59): обновления — одной строкой, «Сводка» под ней. За собой убирает «Понятно».
   { name: 'updates', hash: '/', apps: true, ready: SUMMARY_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${SUMMARY_READY}`, after: `byText('button', 'Понятно').click();` },
@@ -443,7 +453,7 @@ function connect(url) {
       problems.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
     } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
       problems.push(params.args.map((arg) => arg.value ?? arg.description).join(' '))
-    } else if (method === 'Log.entryAdded' && params.entry.level === 'error') {
+    } else if (method === 'Log.entryAdded' && params.entry.level === 'error' && !(historyMode === 'refuse' && isHistory(params.entry.url ?? ''))) {
       problems.push(`${params.entry.text} ${params.entry.url ?? ''}`.trim())
     }
   }
@@ -468,6 +478,22 @@ const CORS = [
   { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
 ]
 
+/** Запрос истории среза (Р-52): список версий или файл на коммите. */
+const isHistory = (url) => /\/(commits\?|contents\/)/.test(url)
+
+/** Как экран просит отвечать на историю — поле `history` экрана. */
+let historyMode
+
+/** Придержанные запросы истории: отпускаются, когда режим сменился. */
+let held = []
+
+function setHistoryMode(mode) {
+  historyMode = mode
+  const waiting = held
+  held = []
+  for (const params of waiting) void answer(params)
+}
+
 /** Своё — серверу просмотра, GitHub — подставному, остальное обрывается и считается ошибкой. */
 async function answer({ requestId, request }) {
   if (request.url.startsWith(new URL(APP).origin)) {
@@ -477,6 +503,10 @@ async function answer({ requestId, request }) {
     await send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
   } else if (request.method === 'OPTIONS') {
     await send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: CORS })
+  } else if (historyMode === 'hold' && isHistory(request.url)) {
+    held.push({ requestId, request })
+  } else if (historyMode === 'refuse' && isHistory(request.url)) {
+    await send('Fetch.fulfillRequest', { requestId, responseCode: 403, responseHeaders: CORS, body: Buffer.from('{}').toString('base64') })
   } else {
     const response = await github.fetch(request.url, { headers: request.headers })
     await send('Fetch.fulfillRequest', {
@@ -647,6 +677,7 @@ async function foldBack() {
 }
 
 async function show(screen) {
+  setHistoryMode(screen.history)
   await resize(PHONE, HEIGHT)
   await act(`location.hash = ${JSON.stringify(screen.hash)};`)
   await sleep(500)

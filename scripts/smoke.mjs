@@ -413,6 +413,12 @@ const github = fakeGitHub({
 /** Нет связи с GitHub — запросы обрываются, как без сети. */
 let githubDown = false
 
+/** Ответы истории (Р-52) ждут этого обещания — чтобы застать «Дочитываю…». */
+let historyHeld = Promise.resolve()
+
+/** Два запроса истории: список версий файла и файл на коммите. */
+const isHistory = (path) => /\/(commits\?|contents\/)/.test(path)
+
 const CORS = [
   { name: 'Access-Control-Allow-Origin', value: '*' },
   { name: 'Access-Control-Allow-Headers', value: 'Authorization, Accept, X-GitHub-Api-Version, Content-Type' },
@@ -429,6 +435,7 @@ async function answerGitHub({ requestId, request }) {
     await send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: CORS })
     return
   }
+  if (isHistory(request.url)) await historyHeld
   const response = await github.fetch(request.url, { headers: request.headers })
   const body = Buffer.from(await response.text()).toString('base64')
   await send('Fetch.fulfillRequest', {
@@ -1288,6 +1295,10 @@ async function divided() {
  * «Как было» (Р-51): со «Сводки» на строку «Полки». В архиве — срез сегодня
  * и срез `PAST_DAYS` дней назад, прочитанный тем же подставным GitHub: недели
  * между ними — дыра, названная датами. «Назад» — тот же отрезок «Сводки».
+ *
+ * Дочитывание (Р-52): без связи дыра остаётся с причиной, и за этот запуск
+ * повторов нет; после перезапуска со связью она закрывается прежними версиями
+ * среза; ещё один перезапуск без связи — недели на месте.
  */
 const PAST_DAYS = 35
 
@@ -1316,10 +1327,15 @@ async function past() {
   const linked = await act(`return fold('Полка').querySelectorAll('.names a').length + ' ' + fold('Полка').querySelectorAll('a.metric__link').length;`)
   check('«Сводка»: нажимается строка, а не списки названий', linked === '0 1', String(linked))
 
-  const before = github.paths.length
+  const historyCount = () => github.paths.filter(isHistory).length
+  const FAILED = 'Прежние недели не дочитаны'
+  githubDown = true
   await run('window.scrollTo(0, 400)')
   await openRow()
+  await waitFor(`document.querySelector('.past__failed')`)
+  githubDown = false
   const weeks = await screen()
+  check('«Как было» без связи: дыра остаётся, под переключателем — причина', has(weeks, `${FAILED}: нет связи`), line(weeks, FAILED))
   check('«Как было»: подпись строки и приложение, открыты «Недели»', has(weeks, 'Чтение') && has(weeks, 'Полка — как было') && (await on()) === 'Недели', line(weeks, 'как было'))
   check('«Как было»: идущая неделя — «идёт, по», прошлая — как на «Сводке»', has(weeks, `идёт, по ${shortDate(DAY)}`) && has(weeks, expectedReading('lastWeek')), line(weeks, 'идёт'))
   const hole = line(weeks, HOLE.week.many)
@@ -1331,7 +1347,6 @@ async function past() {
   await sleep(300)
   const months = await screen()
   check('«Как было»: «Месяцы» — другой ряд', (await on()) === 'Месяцы' && has(months, expectedReading('thisMonth')) && !has(months, HOLE.week.many), line(months, 'идёт'))
-  check('«Как было»: ни одного запроса — только архив', github.paths.length === before, `запросов: ${github.paths.length - before}`)
 
   await run('history.back()')
   await waitFor(`document.querySelector('.refresh button')`)
@@ -1342,6 +1357,46 @@ async function past() {
   await sleep(200)
   await openRow()
   check('«Как было»: с месяца открываются «Месяцы»', (await on()) === 'Месяцы', String(await on()))
+  await sleep(500)
+  check('«Как было»: второй раз за запуск не дочитывает, причина на месте', historyCount() === 0 && has(await screen(), FAILED), `запросов: ${historyCount()}`)
+
+  // Прежние версии среза — по одной на неделю дыры и на неделю давнего среза; у каждой недели своё число.
+  const told = [{ id: 's0', updatedAt: at, date: day, bookId: 'b', minutes: 45 }]
+  for (let back = PAST_DAYS / 7 - 1; back > 0; back--) told.push({ id: `h${back}`, updatedAt: at, date: addDays(DAY, -7 * back), bookId: 'b', minutes: 50 + back })
+  shelf.history = told.slice(1).map(({ date }) => {
+    const known = told.filter((one) => one.date <= date)
+    return { path: FILE.path, at: `${date}T12:00:00.000Z`, content: summaryFile(buildSummary(shelfSummary({ sessions: known, books: [] }, date), { sessions: known }, date)).content }
+  })
+  const relaunch = async () => {
+    await go('/')
+    await send('Page.reload')
+    await sleep(2000)
+    await waitFor(`document.querySelector('.refresh button')?.disabled === false && document.querySelector('a.metric__link')`)
+  }
+  await relaunch()
+  let release = () => {}
+  historyHeld = new Promise((done) => (release = done))
+  const beforeHistory = github.paths.length
+  await openRow()
+  await waitFor(`document.querySelector('.past [role=status]')`)
+  const during = await screen()
+  check('«Как было»: пока дочитывается — так и сказано, ряд уже виден', has(during, 'Дочитываю прежние недели…') && has(during, HOLE.week.many), line(during, 'Дочитываю'))
+  release()
+  await waitFor(`!document.querySelector('.past [role=status]')`)
+  await sleep(300)
+  const filled = await screen()
+  const isFilled = (text) => told.slice(1, -1).every(({ minutes }) => has(text, `${minutes} мин`)) && !has(text, HOLE.week.many) && !has(text, HOLE.week.one)
+  check('«Как было»: дыра закрылась на месте, давняя неделя досчитана', isFilled(filled) && !has(filled, 'посчитано только') && !has(filled, FAILED), filled.replace(/\s+/g, ' ').slice(0, 300))
+  const asked = github.paths.slice(beforeHistory)
+  check('«Как было»: запросы — только два вида истории', asked.length > 0 && asked.every(isHistory), `запросов: ${asked.length}`)
+
+  githubDown = true
+  await relaunch()
+  await openRow()
+  await waitFor(`document.querySelector('.past__failed')`)
+  const kept = await screen()
+  check('«Как было»: после перезапуска без связи дочитанные недели на месте', isFilled(kept) && has(kept, FAILED), line(kept, FAILED))
+  githubDown = false
 
   await go('/past?app=nowhere&key=gone')
   const lost = await screen()
