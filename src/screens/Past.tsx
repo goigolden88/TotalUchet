@@ -21,8 +21,11 @@ export function Past() {
   const seen = useSeen(id)
   const view = useMemo(() => (seen ? pastView(seen, key, grain, day) : null), [seen, key, grain, day])
 
-  // На «Сводке» строку нажимают где угодно, а ряд читают с начала.
-  useLayoutEffect(() => window.scrollTo(0, 0), [])
+  // На «Сводке» строку нажимают где угодно, а ряд читают с начала. Скобки нужны:
+  // новый Chrome возвращает из `scrollTo` обещание, а React счёл бы его уборкой.
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   if (!apps || !seen) return null
   const app = apps.find((each) => each.id === id)
@@ -34,8 +37,9 @@ export function Past() {
           <h1>Как было</h1>
         </header>
         <p className="stub">
-          Строка не нашлась: ссылка старая, приложение убрано из «{FAMILY_TAB.name}» или его срезов на этом устройстве
-          ещё нет. Открой <Link to={SUMMARY_TAB.to}>«{SUMMARY_TAB.name}»</Link> и нажми на строку там.
+          Строка не нашлась: ссылка старая, приложение убрано во вкладке «{FAMILY_TAB.name}» или его срезов на этом
+          устройстве ещё нет. Вернись на вкладку <Link to={SUMMARY_TAB.to}>«{SUMMARY_TAB.name}»</Link> и нажми на строку
+          там.
         </p>
       </div>
     )

@@ -42,6 +42,7 @@ import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/su
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { CHOICES, findPeriod, screenPeriod } from '../src/view/periods.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE } from '../src/view/division.ts'
+import { HOLE } from '../src/view/past.ts'
 import { formatValue, shortDate } from '../src/view/values.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -1026,6 +1027,7 @@ async function scenario(profile) {
 
   await bars()
   await divided()
+  await past()
   await bundles()
   await botList()
   await familyCopy()
@@ -1278,6 +1280,73 @@ async function divided() {
     await act(`window.confirm = () => true; [...fold(${JSON.stringify(name)}).querySelectorAll('button')].find((el) => el.textContent === 'Убрать').click();`)
     await sleep(500)
   }
+  await go('/')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
+}
+
+/**
+ * «Как было» (Р-51): со «Сводки» на строку «Полки». В архиве — срез сегодня
+ * и срез `PAST_DAYS` дней назад, прочитанный тем же подставным GitHub: недели
+ * между ними — дыра, названная датами. «Назад» — тот же отрезок «Сводки».
+ */
+const PAST_DAYS = 35
+
+async function past() {
+  const day = addDays(DAY, -PAST_DAYS)
+  const at = `${day}T08:00:00.000Z`
+  const sessions = [{ id: 's0', updatedAt: at, date: day, bookId: 'b', minutes: 45 }]
+  const old = summaryFile(buildSummary(shelfSummary({ sessions, books: [] }, day), { sessions }, day))
+  const read = async (content) => {
+    shelf.files = { ...shelf.files, [FILE.path]: content }
+    await act(`byText('button', 'Обновить').click();`)
+    await sleep(300)
+    await waitFor(`!document.querySelector('.refresh button').disabled`)
+  }
+  await read(old.content)
+  await read(FILE.content)
+
+  const on = () => run(`document.querySelector('.switch__btn--on')?.textContent`)
+  const openRow = async () => {
+    await act(`[...fold('Полка').querySelectorAll('a.metric__link')].find((el) => el.innerText.startsWith('Чтение')).click();`)
+    await waitFor(`document.querySelector('.past h1')`)
+  }
+
+  await act(`byText('button', 'Прошлая неделя').click();`)
+  await sleep(200)
+  const linked = await act(`return fold('Полка').querySelectorAll('.names a').length + ' ' + fold('Полка').querySelectorAll('a.metric__link').length;`)
+  check('«Сводка»: нажимается строка, а не списки названий', linked === '0 1', String(linked))
+
+  const before = github.paths.length
+  await run('window.scrollTo(0, 400)')
+  await openRow()
+  const weeks = await screen()
+  check('«Как было»: подпись строки и приложение, открыты «Недели»', has(weeks, 'Чтение') && has(weeks, 'Полка — как было') && (await on()) === 'Недели', line(weeks, 'как было'))
+  check('«Как было»: идущая неделя — «идёт, по», прошлая — как на «Сводке»', has(weeks, `идёт, по ${shortDate(DAY)}`) && has(weeks, expectedReading('lastWeek')), line(weeks, 'идёт'))
+  const hole = line(weeks, HOLE.week.many)
+  check('«Как было»: дыра названа одной строкой с датами', hole !== '' && /с \d\d\.\d\d\.\d{4} по \d\d\.\d\d\.\d{4}/.test(weeks), hole)
+  check('«Как было»: неделя давнего среза — с его числом и «посчитано только по»', has(weeks, '45 мин') && has(weeks, `посчитано только по ${shortDate(day)}`), line(weeks, 'посчитано только'))
+  check('«Как было»: ряд открылся с начала', (await run('window.scrollY')) === 0)
+
+  await act(`byText('button', 'Месяцы').click();`)
+  await sleep(300)
+  const months = await screen()
+  check('«Как было»: «Месяцы» — другой ряд', (await on()) === 'Месяцы' && has(months, expectedReading('thisMonth')) && !has(months, HOLE.week.many), line(months, 'идёт'))
+  check('«Как было»: ни одного запроса — только архив', github.paths.length === before, `запросов: ${github.paths.length - before}`)
+
+  await run('history.back()')
+  await waitFor(`document.querySelector('.refresh button')`)
+  await sleep(300)
+  check('«Назад» — на «Сводку» с прежним отрезком', (await on()) === 'Прошлая неделя', String(await on()))
+
+  await act(`byText('button', 'Этот месяц').click();`)
+  await sleep(200)
+  await openRow()
+  check('«Как было»: с месяца открываются «Месяцы»', (await on()) === 'Месяцы', String(await on()))
+
+  await go('/past?app=nowhere&key=gone')
+  const lost = await screen()
+  check('«Как было»: строка не нашлась — фраза и ссылка на «Сводку»', has(lost, 'Строка не нашлась') && (await run(`document.querySelector('.past .stub a')?.getAttribute('href')`)) === '#/', line(lost, 'не нашлась'))
+
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
 }
