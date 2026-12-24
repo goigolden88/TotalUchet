@@ -9,12 +9,14 @@ import { Ask } from './screens/Ask.tsx'
 import { Family } from './screens/Family.tsx'
 import { Help } from './screens/Help.tsx'
 import { Past } from './screens/Past.tsx'
+import { Period } from './screens/Period.tsx'
 import { Settings } from './screens/Settings.tsx'
 import { Summary } from './screens/Summary.tsx'
 import { TABS } from './screens/tabs.ts'
 import { ReadingProvider } from './ui/reading.tsx'
 import { reloadToken } from './ui/useToken.ts'
 import { PAST_PATH } from './view/past.ts'
+import { PERIOD_PATH } from './view/periods.ts'
 
 /**
  * Синхронизация для «Настроек»: токен «семья», вписанный или забытый здесь,
@@ -53,6 +55,7 @@ export function App() {
               <Route path="help" element={<Help />} />
               <Route path={ASK_PATH} element={<Ask />} />
               <Route path={PAST_PATH} element={<Past />} />
+              <Route path={PERIOD_PATH} element={<Period />} />
               {/* Незнакомый адрес — на главный, а не в пустоту. */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

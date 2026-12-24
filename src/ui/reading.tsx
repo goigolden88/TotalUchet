@@ -6,7 +6,8 @@
  * вкладками, и два экрана держали бы два разных итога.
  *
  * Сам провайдер не читает. Читает экран — `useReadOnOpen`: при открытии (Р-05)
- * и при возвращении в приложение, если пора (Р-40); в фоне — нет. Сразу — последние увиденные срезы из архива: без сети это
+ * и при возвращении в приложение, если пора (Р-40); в фоне — нет. «Экран
+ * периода» — раз за запуск, если до него никто не читал: `readOnce` (Р-54). Сразу — последние увиденные срезы из архива: без сети это
  * всё, что есть. Каждое приложение читается само по себе, ошибка одного
  * не трогает остальных.
  *
@@ -38,6 +39,8 @@ export type Reading = {
   reading: number
   /** Прочитать все заново. Без токена или приложений — ничего. */
   refresh: () => void
+  /** Прочитать, если за этот запуск ещё не читали (Р-54). */
+  readOnce: () => void
   /**
    * Прочитать заново, если пора (Р-40): `return` — человек вернулся
    * в приложение, `day` — на открытом экране сменился день.
@@ -143,6 +146,10 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     // Список сравнивается по appsKey: новый массив с теми же репозиториями — не повод читать заново.
   }, [token, appsKey])
 
+  const readOnce = useCallback(() => {
+    if (last.current === null) refresh()
+  }, [refresh])
+
   const reread = useCallback(
     (why: 'return' | 'day') => {
       // Токен сменился — чтение начнёт он сам, вместе с новым `refresh`: второго прохода не нужно.
@@ -154,7 +161,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, reread, repos, writeRepo }}>
+    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo }}>
       {children}
     </ReadingContext.Provider>
   )

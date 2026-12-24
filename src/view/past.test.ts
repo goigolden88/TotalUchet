@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { seenId, type Seen } from '../app/model.ts'
 import { addDays, type DateStr } from '../shared/core/dates.ts'
 import { buildSummary, summaryPeriods, type Metric, type PeriodSummary, type Unknown, type Value } from '../shared/core/summary.ts'
-import { grainFrom, HOLE, PAST_LENGTH, pastHref, pastView, ROW_ABSENT, type PastView } from './past.ts'
+import { firstPastHref, grainFrom, HOLE, PAST_LENGTH, pastHref, pastView, ROW_ABSENT, type PastView } from './past.ts'
 
 /** Выдуманный «Пруд» (Р-01). 24.12.2026 — четверг, неделя — 21–27 декабря. */
 const TODAY = '2026-12-24'
@@ -37,8 +37,8 @@ describe('«Как было» — откуда число (Р-51)', () => {
     expect(view).toEqual({
       label: 'Выходы к пруду',
       rows: [
-        { from: '2026-12-21', dates: '21–27 декабря 2026', value: { text: '2', muted: false }, note: 'идёт, по 24.12', basis: 'по записям прогулок', bar: 0.5 },
-        { from: '2026-12-14', dates: '14–20 декабря 2026', value: { text: '4', muted: false }, note: '', basis: 'по записям прогулок', bar: 1 },
+        { from: '2026-12-21', href: '/period?grain=week&from=2026-12-21', dates: '21–27 декабря 2026', value: { text: '2', muted: false }, note: 'идёт, по 24.12', basis: 'по записям прогулок', bar: 0.5 },
+        { from: '2026-12-14', href: '/period?grain=week&from=2026-12-14', dates: '14–20 декабря 2026', value: { text: '4', muted: false }, note: '', basis: 'по записям прогулок', bar: 1 },
       ],
     })
   })
@@ -69,13 +69,29 @@ describe('«Как было» — чего нет', () => {
     // Срез 02.12 — недели 23.11 и 30.11; 24.12 — 14.12 и 21.12: дыра — 07.12.
     const rows = weeks([slice('2026-12-02', [count(5), count(6)]), slice(TODAY, [count(4), count(2)])])
     expect(rows.map((row) => row.from)).toEqual(['2026-12-21', '2026-12-14', '2026-12-07', '2026-11-30', '2026-11-23'])
-    expect(rows[2]).toEqual({ from: '2026-12-07', dates: '7–13 декабря 2026', value: { text: HOLE.week.one, muted: true }, note: '', basis: '', bar: null })
+    expect(rows[2]).toEqual({ from: '2026-12-07', href: '/period?grain=week&from=2026-12-07', dates: '7–13 декабря 2026', value: { text: HOLE.week.one, muted: true }, note: '', basis: '', bar: null })
   })
 
   it('несколько подряд — одной строкой «с… по…»', () => {
     const rows = weeks([slice('2026-11-18', [count(5), count(6)]), slice(TODAY, [count(4), count(2)])])
     expect(rows).toHaveLength(5)
     expect(rows[2]).toMatchObject({ dates: 'с 23.11.2026 по 13.12.2026', value: { text: HOLE.week.many, muted: true } })
+  })
+
+  it('на «Экран периода» ведёт строка одного отрезка, и дыра из одного; из нескольких — нет (Р-54)', () => {
+    const many = weeks([slice('2026-11-18', [count(5), count(6)]), slice(TODAY, [count(4), count(2)])])
+    expect(many.map((row) => row.href?.split('from=')[1] ?? null)).toEqual(['2026-12-21', '2026-12-14', null, '2026-11-16', '2026-11-09'])
+    const months = pastView([slice(TODAY, [count(1), count(1), count(6), count(3)])], KEY, 'month', TODAY)?.rows ?? []
+    expect(months.map((row) => row.href)).toEqual(['/period?grain=month&from=2026-12-01', '/period?grain=month&from=2026-11-01'])
+  })
+
+  it('ряд для экрана, открытого не с ряда: первая строка первого приложения, у которого она есть (Р-54)', () => {
+    const app = (id: string, order: number) => ({ id, updatedAt: '', name: id, dataRepo: '', site: '', order })
+    const silent = slice(TODAY, [{ whole: { unknown: 'no-data', text: 'нет' } }, { whole: { unknown: 'no-data', text: 'нет' } }, { whole: { unknown: 'no-data', text: 'нет' } }, { whole: { unknown: 'no-data', text: 'нет' } }])
+    const apps = [app('empty', 1), app('silent', 2), app('pond', 3)]
+    const archive = new Map([['silent', [silent]], ['pond', [slice(TODAY, [count(4), count(2)])]]])
+    expect(firstPastHref(apps, archive, 'month')).toBe(pastHref('pond', 'month', KEY))
+    expect(firstPastHref(apps, new Map(), 'week')).toBeNull()
   })
 
   it('срезов давно нет — дыра начинается с идущей недели', () => {
@@ -86,7 +102,7 @@ describe('«Как было» — чего нет', () => {
 
   it('строки нет в самом позднем срезе недели — «этой строки в срезе нет», а не ноль и не прежнее число', () => {
     const rows = weeks([slice('2026-12-18', [count(1), count(3)]), slice(TODAY, [null, count(2)])])
-    expect(rows[1]).toEqual({ from: '2026-12-14', dates: '14–20 декабря 2026', value: { text: ROW_ABSENT, muted: true }, note: '', basis: '', bar: null })
+    expect(rows[1]).toEqual({ from: '2026-12-14', href: '/period?grain=week&from=2026-12-14', dates: '14–20 декабря 2026', value: { text: ROW_ABSENT, muted: true }, note: '', basis: '', bar: null })
   })
 
   it('отрезок «не известно» целиком — словами хозяина', () => {

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { nextOrder } from '../app/apps.ts'
 import { checkBundle, rowId, takenRows } from '../app/bundles.ts'
 import { db } from '../app/core.ts'
@@ -8,73 +7,13 @@ import type { AppState } from '../reading/refresh.ts'
 import { nowIso } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
-import { bundleBrief, bundleView, formOptions, type ArchiveLabels, type RowOption } from '../view/bundles.ts'
-import type { ScreenPeriod } from '../view/periods.ts'
+import { bundleBrief, formOptions, type ArchiveLabels, type RowOption } from '../view/bundles.ts'
 import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
-
-/** Адрес связки в «Семье»: там её форма открыта (Р-21). */
-export function bundleLink(bundle: Bundle): string {
-  return `${FAMILY_TAB.to}?bundle=${encodeURIComponent(bundle.id)}`
-}
 
 type Shared = {
   apps: readonly App[]
   states: ReadonlyMap<string, AppState>
   archive: ArchiveLabels
-}
-
-/**
- * Связка на «Сводке» (Р-19): по приложениям со своей свежестью, строки —
- * в порядке хозяина, с основанием. Только раскладка — между строками ничего
- * не считается (Я-15).
- */
-export function BundleBlock({ bundle, screen, apps, states, archive }: Shared & { bundle: Bundle; screen: ScreenPeriod }) {
-  const views = bundleView(bundle, apps, states, screen, archive)
-  return (
-    <Fold id={`summary:bundle:${bundle.id}`} title={bundle.name} summary={bundleBrief(bundle, apps)}>
-      {views.length === 0 && <p className="muted">В связке нет строк приложений из «{FAMILY_TAB.name}».</p>}
-      {views.map((view) => (
-        <div key={view.app.id} className="bundle__app">
-          <h3 className="unit__name">{view.app.name}</h3>
-          {view.fresh && <p className="muted">{view.fresh}</p>}
-          {view.going && <p className="muted">{view.going}</p>}
-          {view.notes.map((note) => (
-            <p key={note.text} className={note.calm ? 'muted' : 'error'}>
-              {note.text}
-            </p>
-          ))}
-          {view.rows.length > 0 && (
-            <ul className="plain metrics">
-              {view.rows.map((row) =>
-                row.kind === 'value' ? (
-                  <li key={row.key} className="metric">
-                    <div className="metric__row">
-                      <span>{row.label}</span>
-                      <span className={row.value.muted ? 'metric__value muted' : 'metric__value'}>{row.value.text}</span>
-                    </div>
-                    <div className="basis">{row.basis}</div>
-                  </li>
-                ) : (
-                  <li key={row.key} className="metric muted">
-                    {row.text}
-                    {row.fix && (
-                      <>
-                        {' — '}
-                        <Link to={bundleLink(bundle)}>поправь связку</Link>
-                      </>
-                    )}
-                  </li>
-                ),
-              )}
-            </ul>
-          )}
-        </div>
-      ))}
-      <div className="row">
-        <Link to={bundleLink(bundle)}>поправить</Link>
-      </div>
-    </Fold>
-  )
 }
 
 /**

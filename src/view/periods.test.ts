@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { buildSummary, type Summary } from '../shared/core/summary.ts'
 import { shelfSummary, type Session } from '../shared/testing/shelf.ts'
-import { CHOICES, DEFAULT_CHOICE, findPeriod, freshness, screenPeriod, type Choice } from './periods.ts'
+import {
+  CHOICES,
+  DEFAULT_CHOICE,
+  findPeriod,
+  freshness,
+  isOld,
+  neighbours,
+  periodFrom,
+  periodHref,
+  periodName,
+  periodTitle,
+  screenPeriod,
+  type Choice,
+  type ScreenPeriod,
+} from './periods.ts'
 
 /** Выдуманный срез «Полки» ядра (Р-01): по сеансу чтения в каждой неделе. */
 const SESSIONS: Session[] = [
@@ -128,6 +142,100 @@ describe('отрезок среза — по концам, не по месту 
     const summary = summaryOn('2026-09-24')
     const odd = { ...summary, periods: summary.periods.map((p) => (p.grain === 'month' && p.from === '2026-09-01' ? { ...p, to: '2026-09-24' } : p)) }
     expect(findPeriod(odd, screenPeriod('thisMonth', '2026-09-24')).found).toBe(false)
+  })
+})
+
+describe('«Экран периода»: адрес, соседи, заголовок (Р-54)', () => {
+  // 24.12.2026 — четверг, неделя — 21–27 декабря.
+  const TODAY = '2026-12-24'
+  const week = (from: string | null, today = TODAY) => periodFrom('week', from, today)
+  const month = (from: string | null, today = TODAY) => periodFrom('month', from, today)
+
+  it('любой день отрезка приводится к его началу', () => {
+    expect(week('2026-12-07')).toEqual({ grain: 'week', from: '2026-12-07', to: '2026-12-13', today: TODAY })
+    expect(week('2026-12-09')).toEqual(week('2026-12-07'))
+    expect(month('2026-10-31')).toEqual({ grain: 'month', from: '2026-10-01', to: '2026-10-31', today: TODAY })
+    // Воскресенье и год через неделю.
+    expect(week('2026-01-04')).toMatchObject({ from: '2025-12-29', to: '2026-01-04' })
+    expect(week('2025-12-31')).toEqual(week('2026-01-04'))
+  })
+
+  it('кривая дата, пусто, чужое зерно и будущее — отрезка нет, и ничего не кидает', () => {
+    for (const from of ['2026-02-30', '2026-02', '09.12.2026', '', 'вчера', null, '2026-12-28', '9999-12-31', '0001-01-01', '0999-12-31']) {
+      expect([from, week(from)]).toEqual([from, null])
+    }
+    expect(month('2027-01-01')).toBeNull()
+    expect(periodFrom('year', '2026-12-07', TODAY)).toBeNull()
+    expect(periodFrom(null, '2026-12-07', TODAY)).toBeNull()
+    // Идущие — не будущее, хоть и кончаются позже.
+    expect(week('2026-12-27')).toMatchObject({ from: '2026-12-21' })
+    expect(month('2026-12-31')).toMatchObject({ from: '2026-12-01' })
+  })
+
+  it('адрес переживает разбор', () => {
+    const params = new URLSearchParams(periodHref('month', '2026-10-01').split('?')[1])
+    expect(periodFrom(params.get('grain'), params.get('from'), TODAY)).toEqual(month('2026-10-01'))
+  })
+
+  it('соседи: раньше — до края архива, позже — до идущего', () => {
+    const at = (from: string, start: string | null) => {
+      const screen = week(from)
+      if (!screen) throw new Error(from)
+      const { earlier, later } = neighbours(screen, start)
+      return [earlier?.from ?? null, later?.from ?? null]
+    }
+    expect(at('2026-12-07', '2026-11-02')).toEqual(['2026-11-30', '2026-12-14'])
+    expect(at('2026-11-02', '2026-11-02')).toEqual([null, '2026-11-09'])
+    expect(at('2026-12-21', '2026-11-02')).toEqual(['2026-12-14', null])
+    // Раньше края и пустой архив — только позже.
+    expect(at('2026-10-05', '2026-11-02')).toEqual([null, '2026-10-12'])
+    expect(at('2026-12-07', null)).toEqual([null, '2026-12-14'])
+    const october = month('2026-10-01')
+    expect(october && neighbours(october, '2026-09-01')).toMatchObject({
+      earlier: { from: '2026-09-01', to: '2026-09-30' },
+      later: { from: '2026-11-01', to: '2026-11-30' },
+    })
+  })
+
+  it('заголовок: у недели этого года — без года, через год — с обоими', () => {
+    const title = (screen: ScreenPeriod | null) => screen && periodTitle(screen)
+    expect(title(week('2026-12-07'))).toBe('Неделя 7–13 декабря')
+    expect(title(week('2026-11-30'))).toBe('Неделя 30 ноября – 6 декабря')
+    expect(title(week('2026-01-01'))).toBe('Неделя 29 декабря 2025 – 4 января 2026')
+    expect(title(week('2025-12-08'))).toBe('Неделя 8–14 декабря 2025')
+    expect(title(month('2026-11-05'))).toBe('Ноябрь 2026')
+    const november = month('2026-11-05')
+    expect(november && periodName(november)).toBe('ноябрь 2026')
+  })
+
+  it('старый — всё, кроме четырёх нынешних', () => {
+    for (const { id } of CHOICES) expect(isOld(screenPeriod(id, TODAY))).toBe(false)
+    const old = [week('2026-12-07'), month('2026-10-01')]
+    expect(old.map((screen) => screen && isOld(screen))).toEqual([true, true])
+  })
+})
+
+describe('слова старого отрезка — без совета (Р-54)', () => {
+  const going = (day: string, from: string, over: Partial<Summary['periods'][number]> = {}) => {
+    const screen = periodFrom('week', from, '2026-12-24')
+    if (!screen) throw new Error(from)
+    const summary = summaryOn(day)
+    const periods = summary.periods.map((period) => (period.grain === 'week' && period.from === from ? { ...period, ...over } : period))
+    const view = findPeriod({ ...summary, periods }, screen)
+    if (!view.found) throw new Error(view.text)
+    return view.going
+  }
+
+  it('не досчитан — «посчитано только по»; данные короче — «данные только по»; досчитан — пусто', () => {
+    expect(going('2026-12-10', '2026-12-07')).toBe('посчитано только по 10.12')
+    expect(going('2026-12-13', '2026-12-07')).toBe('посчитано только по 13.12')
+    expect(going('2026-12-10', '2026-12-07', { through: '2026-12-08' })).toBe('посчитано только по 08.12')
+    expect(going('2026-12-15', '2026-12-07', { through: '2026-12-11' })).toBe('данные только по 11.12')
+    expect(going('2026-12-15', '2026-12-07')).toBe('')
+  })
+
+  it('прошлая неделя — ещё нынешняя: слова «Сводки» с советом', () => {
+    expect(going('2026-12-16', '2026-12-14')).toBe('Неделя закончилась 20.12, а посчитана не до конца — открой приложение с сетью')
   })
 })
 

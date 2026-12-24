@@ -4,7 +4,8 @@ import { seenId, type App, type Bundle, type Seen } from '../app/model.ts'
 import type { AppState } from '../reading/refresh.ts'
 import { buildSummary, summaryPeriods, type Metric, type PeriodSummary, type Summary } from '../shared/core/summary.ts'
 import { bundleBrief, bundleView, formOptions, needsFix } from './bundles.ts'
-import { screenPeriod } from './periods.ts'
+import { HOLE } from './past.ts'
+import { periodFrom, screenPeriod } from './periods.ts'
 import { labelsFrom, rowChoices } from './rows.ts'
 
 /**
@@ -188,6 +189,35 @@ describe('связка на «Сводке» (Р-19)', () => {
 
   it('убранное приложение на экране не показывается (Р-20)', () => {
     expect(bundleView(BEDS, APPS, STATES, WEEK, new Map()).some((view) => view.app.id === 'gone')).toBe(false)
+  })
+
+  describe('за старый отрезок (Р-54)', () => {
+    // 24.09.2026: неделя 7–13 сентября — уже не нынешняя.
+    const old = periodFrom('week', '2026-09-07', TODAY)
+    if (!old) throw new Error('отрезка нет')
+    const only = { ...BEDS, rows: [{ app: 'shelf', key: 'reading' }, { app: 'shelf', key: 'pages' }, { app: 'garden', key: 'beds.water' }] }
+    const archive = new Map([['shelf', new Map([['pages', 'Страницы']])]])
+
+    it('строки, которой тогда не было, — «нет в срезе за этот отрезок», без «поправь связку»', () => {
+      const states = new Map([['shelf', state('shelf', slice('2026-09-10', [metric('reading', 'Чтение', 3)]))]])
+      const [shelf] = bundleView(only, [SHELF], states, old, archive)
+      expect(shelf?.going).toBe('посчитано только по 10.09')
+      expect(shelf?.rows[1]).toEqual({ kind: 'absent', key: 'pages', text: 'Страницы — нет в срезе за этот отрезок', fix: false })
+    })
+
+    it('отрезок «не известно» целиком — одна строка хозяина, у строк не повторяется', () => {
+      const month = periodFrom('month', '2026-07-01', TODAY)
+      const states = new Map([['shelf', state('shelf', slice('2026-07-20', [metric('reading', 'Чтение', 3)], 'none'))]])
+      const [shelf] = month ? bundleView(only, [SHELF], states, month, archive) : []
+      expect(shelf?.notes).toEqual([{ text: 'не известно — месяцы не считаю', calm: true }])
+      expect(shelf?.rows).toEqual([])
+    })
+
+    it('среза за отрезок нет — сказано словами «Как было», а не пустотой', () => {
+      const states = new Map([['garden', { seen: undefined, status: 'fresh', text: '' } as AppState]])
+      const [garden] = bundleView(only, [GARDEN], states, old, archive)
+      expect(garden).toMatchObject({ fresh: '', rows: [], notes: [{ text: HOLE.week.one, calm: true }] })
+    })
   })
 
   it('итог у свёрнутой — имена живых приложений, без чисел', () => {

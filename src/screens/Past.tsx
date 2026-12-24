@@ -1,10 +1,12 @@
-import { useLayoutEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useReading } from '../ui/reading.tsx'
 import { useHistory } from '../ui/useHistory.ts'
+import { usePlace } from '../ui/usePlace.ts'
 import { useSeen } from '../ui/useSeen.ts'
-import { GRAINS, grainFrom, pastView, type PastRow } from '../view/past.ts'
+import { GRAINS, grainFrom, pastHref, pastView, type PastRow } from '../view/past.ts'
+import type { FromPast } from './Period.tsx'
 import { FAMILY_TAB, SUMMARY_TAB } from './tabs.ts'
 
 /**
@@ -25,11 +27,9 @@ export function Past() {
   const history = useHistory(app, token, day)
   const view = useMemo(() => (seen ? pastView(seen, key, grain, day) : null), [seen, key, grain, day])
 
-  // На «Сводке» строку нажимают где угодно, а ряд читают с начала. Скобки нужны:
-  // новый Chrome возвращает из `scrollTo` обещание, а React счёл бы его уборкой.
-  useLayoutEffect(() => {
-    window.scrollTo(0, 0)
-  }, [])
+  // На «Сводке» строку нажимают где угодно, а ряд читают с начала; «Назад»
+  // с «Экрана периода» — к той же неделе (Р-54).
+  usePlace(apps !== null && seen !== null)
 
   if (!apps || !seen) return null
 
@@ -82,17 +82,21 @@ export function Past() {
 
       <ul className="plain metrics">
         {view.rows.map((row) => (
-          <PastItem key={row.from} row={row} />
+          <PastItem key={row.from} row={row} past={pastHref(id, grain, key)} />
         ))}
       </ul>
     </div>
   )
 }
 
-/** Отрезок ряда — тем же видом, что строка «Сводки»; вместо подписи — даты. */
-function PastItem({ row }: { row: PastRow }) {
-  return (
-    <li className="metric">
+/**
+ * Отрезок ряда — тем же видом, что строка «Сводки»; вместо подписи — даты.
+ * Строка целиком — ссылка на «Экран периода» (Р-54); дыра из нескольких
+ * отрезков — нет. `past` — адрес этого ряда.
+ */
+function PastItem({ row, past }: { row: PastRow; past: string }) {
+  const inside = (
+    <>
       <div className="metric__row">
         <span>{row.dates}</span>
         <span className={row.value.muted ? 'metric__value muted' : 'metric__value'}>{row.value.text}</span>
@@ -104,6 +108,15 @@ function PastItem({ row }: { row: PastRow }) {
         </div>
       )}
       {row.basis && <div className="basis">{row.basis}</div>}
+    </>
+  )
+  if (row.href === null) return <li className="metric">{inside}</li>
+  const from: FromPast = { past }
+  return (
+    <li className="metric metric--open">
+      <Link className="metric__link" to={row.href} state={from}>
+        {inside}
+      </Link>
     </li>
   )
 }

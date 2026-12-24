@@ -7,8 +7,8 @@
  * в списке: не нашёлся — «не известно» с днём расчёта, а не соседняя неделя.
  */
 
-import { summaryPeriods, type PeriodSummary, type Summary, type SummaryPeriod } from '../shared/core/summary.ts'
-import type { DateStr } from '../shared/core/dates.ts'
+import { summaryPeriods, type Grain, type PeriodSummary, type Summary, type SummaryPeriod } from '../shared/core/summary.ts'
+import { addDays, formatMonth, formatPeriod, isDateStr, monthOf, monthPeriod, weekPeriod, type DateStr, type Period } from '../shared/core/dates.ts'
 import { shortDate } from './values.ts'
 
 /** Отрезки переключателя «Сводки». Место в `summaryPeriods` ядра — `index`. */
@@ -46,6 +46,70 @@ export function previousPeriod(screen: ScreenPeriod): ScreenPeriod | null {
   return screenPeriod(screen.grain === 'week' ? 'lastWeek' : 'lastMonth', screen.today)
 }
 
+/**
+ * Старый ли отрезок — не один из четырёх нынешних (Р-54). Решается только
+ * здесь: слова «Сводки» рассчитаны на сегодня, а у старого — свои, без советов.
+ */
+export function isOld({ grain, from, to, today }: ScreenPeriod): boolean {
+  return !summaryPeriods(today).some((period) => period.grain === grain && period.from === from && period.to === to)
+}
+
+// ─── «Экран периода»: адрес, соседи, заголовок (Р-54) ──────────────────────
+
+/** Имя экрана — для справки и адреса, который не разобрался: обычно в заголовке сам отрезок. */
+export const PERIOD_TITLE = 'Экран периода'
+
+/** Маршрут экрана: постоянный — на него ведёт «Как было». */
+export const PERIOD_PATH = '/period'
+
+/**
+ * Раньше этого дня отрезков нет: год короче четырёх цифр ядро отдаёт без
+ * нулей впереди и само же датой не считает.
+ */
+const FIRST_DAY: DateStr = '1001-01-01'
+
+/** Адрес отрезка; `from` — его начало. */
+export function periodHref(grain: Grain, from: DateStr): string {
+  return `${PERIOD_PATH}?${new URLSearchParams({ grain, from })}`
+}
+
+function periodWith(grain: Grain, day: DateStr): Period {
+  return grain === 'week' ? weekPeriod(day) : monthPeriod(monthOf(day))
+}
+
+/**
+ * Отрезок из адреса: любой его день приводится к началу. Кривая дата, чужое
+ * зерно, будущее — `null`. Проверка — до функций дат ядра: на кривой они кидают.
+ */
+export function periodFrom(grain: string | null, from: string | null, today: DateStr): ScreenPeriod | null {
+  if (grain !== 'week' && grain !== 'month') return null
+  if (from === null || !isDateStr(from) || from < FIRST_DAY) return null
+  const period = periodWith(grain, from)
+  return period.from > today ? null : { grain, ...period, today }
+}
+
+/** Соседние отрезки: раньше — не дальше `start`, начала архива; позже — до идущего. Дальше края — `null`. */
+export function neighbours(screen: ScreenPeriod, start: DateStr | null): { earlier: ScreenPeriod | null; later: ScreenPeriod | null } {
+  const { grain, today } = screen
+  const earlier = { grain, today, ...periodWith(grain, addDays(screen.from, -1)) }
+  const later = { grain, today, ...periodWith(grain, addDays(screen.to, 1)) }
+  return { earlier: start !== null && earlier.from >= start ? earlier : null, later: later.from <= today ? later : null }
+}
+
+/** «8–14 декабря», «ноябрь 2026»; у недели другого года — с годом. */
+export function periodName({ grain, from, to, today }: ScreenPeriod): string {
+  if (grain === 'month') return formatMonth(monthOf(from))
+  const year = today.slice(0, 4)
+  const name = formatPeriod({ from, to })
+  return from.startsWith(year) && to.startsWith(year) ? name.slice(0, -(year.length + 1)) : name
+}
+
+/** Заголовок экрана: «Неделя 8–14 декабря», «Ноябрь 2026». */
+export function periodTitle(screen: ScreenPeriod): string {
+  const name = periodName(screen)
+  return screen.grain === 'week' ? `Неделя ${name}` : `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`
+}
+
 /** Что показать по отрезку одного среза. `going` — `goingText`, `upTo` — `upToDay`. */
 export type PeriodView =
   | { found: true; period: PeriodSummary; going: string; upTo: DateStr | null }
@@ -62,9 +126,13 @@ export type PeriodView =
  * Посчитан позже, но данные кончаются раньше отрезка — «данные только по»:
  * открыть приложение мало. Досчитан — пусто, без «окончательно»: он
  * не заморожен (Я-21).
+ *
+ * У старого отрезка (Р-54) — `behindText`, без совета.
  */
-function goingText(summary: Summary, period: PeriodSummary, today: DateStr): string {
+function goingText(summary: Summary, period: PeriodSummary, screen: ScreenPeriod): string {
   const { grain, to, through } = period
+  const { today } = screen
+  if (isOld(screen)) return behindText(summary, period, today)
   if (today <= to) return through === null ? '' : `идёт, по ${shortDate(through)}`
   const [ended, counted] = grain === 'week' ? ['Неделя закончилась', 'посчитана'] : ['Месяц закончился', 'посчитан']
   if (summary.computedOn <= to) {
@@ -85,6 +153,17 @@ function upToDay({ computedOn }: Summary, { to, through }: PeriodSummary, today:
   return isBehind ? day : null
 }
 
+/**
+ * Недосчитанный закончившийся отрезок — коротко, для «Как было» и «Экрана
+ * периода» (Р-51, Р-54). «Открой приложение» здесь не говорится: давний отрезок
+ * срез уже не досчитает. Досчитан — пусто.
+ */
+export function behindText(summary: Summary, period: PeriodSummary, today: DateStr): string {
+  const upTo = upToDay(summary, period, today)
+  if (upTo === null) return ''
+  return `${summary.computedOn <= period.to ? 'посчитано только по' : 'данные только по'} ${shortDate(upTo)}`
+}
+
 /** Отрезок среза с теми же зерном и концами, что у отрезка экрана. */
 export function findPeriod(summary: Summary, screen: ScreenPeriod): PeriodView {
   const period = summary.periods.find(
@@ -94,7 +173,7 @@ export function findPeriod(summary: Summary, screen: ScreenPeriod): PeriodView {
     const what = screen.grain === 'week' ? 'этой недели' : 'этого месяца'
     return { found: false, text: `не известно: срез посчитан ${shortDate(summary.computedOn)}, ${what} в нём нет` }
   }
-  return { found: true, period, going: goingText(summary, period, screen.today), upTo: upToDay(summary, period, screen.today) }
+  return { found: true, period, going: goingText(summary, period, screen),upTo: upToDay(summary, period, screen.today) }
 }
 
 /** «посчитано ДД.ММ · по записям по ДД.ММ»; записей нет — так и сказано. */
