@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { checkApp, nextOrder, type AppInput } from '../app/apps.ts'
 import { config } from '../app/config.ts'
@@ -9,9 +9,11 @@ import { repoStatus, repoStatusText } from '../reading/repos.ts'
 import { nowIso } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useArchiveLabels, useBundles } from '../ui/useBundles.ts'
 import { useTitle } from '../ui/useTitle.ts'
+import { replaceForm, useUnsavedForm } from '../ui/useUnsavedForm.ts'
 import { freshness } from '../view/periods.ts'
 import { BundlesSection } from './Bundles.tsx'
 import { Head } from './Head.tsx'
@@ -44,6 +46,8 @@ export function Family() {
   // null — формы нет; 'new' — новое приложение; иначе — правка этого.
   const [editing, setEditing] = useState<App | 'new' | null>(null)
   const [note, setNote] = useState('')
+  /** Набрано ли в открытой форме приложения: соседняя её закроет (Р-57). */
+  const typed = useRef(false)
 
   async function drop(app: App) {
     if (!window.confirm(`Убрать «${app.name}» из семьи? Увиденные срезы останутся в архиве.`)) return
@@ -69,7 +73,7 @@ export function Family() {
             reveal={open}
           >
             {open ? (
-              <AppForm app={app} order={app.order} onDone={done} />
+              <AppForm app={app} order={app.order} typed={typed} onDone={done} />
             ) : (
               <div className="family__app">
                 <AppLine state={states.get(app.id)} />
@@ -102,7 +106,7 @@ export function Family() {
         )}
 
         {editing === 'new' ? (
-          <AppForm key="new" app={null} order={nextOrder(apps ?? [])} onDone={done} />
+          <AppForm key="new" app={null} order={nextOrder(apps ?? [])} typed={typed} onDone={done} />
         ) : (
           apps && (
             <div className="row">
@@ -132,8 +136,10 @@ export function Family() {
   )
 
   function start(target: App | 'new') {
-    setEditing(target)
-    setNote('')
+    replaceForm(typed, () => {
+      setEditing(target)
+      setNote('')
+    })
   }
 
   function done(text: string) {
@@ -231,13 +237,25 @@ function Install({ apps }: { apps: readonly App[] }) {
   )
 }
 
-function AppForm({ app, order, onDone }: { app: App | null; order: number; onDone: (note: string) => void }) {
+function AppForm({
+  app,
+  order,
+  typed,
+  onDone,
+}: {
+  app: App | null
+  order: number
+  typed: RefObject<boolean>
+  onDone: (note: string) => void
+}) {
   const [input, setInput] = useState<AppInput>(
     app
       ? { name: app.name, dataRepo: app.dataRepo, site: app.site, order: String(app.order) }
       : { name: '', dataRepo: '', site: '', order: String(order) },
   )
   const [problems, setProblems] = useState<string[]>([])
+  const [begin] = useState(input)
+  useUnsavedForm(differs(begin, input), typed)
 
   function field(key: keyof AppInput) {
     return {
