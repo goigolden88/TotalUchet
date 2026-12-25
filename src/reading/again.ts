@@ -28,11 +28,16 @@ export type LastRead = {
 }
 
 /** До среза дошли: прочитан, его нет или он кривой — связь была. */
-const REACHED: ReadonlySet<AppState['status']> = new Set(['fresh', 'none', 'broken'])
+const REACHED: ReadonlySet<AppState['status'] | undefined> = new Set(['fresh', 'none', 'broken'])
+
+/** Дошло ли чтение до репозитория приложения; ещё не читали — нет. */
+export function isReached(status: AppState['status'] | undefined): boolean {
+  return REACHED.has(status)
+}
 
 /** Проход, в котором никого не дочитались, и дело — в связи. */
 export function isCutOff(statuses: readonly AppState['status'][]): boolean {
-  return statuses.includes('offline') && !statuses.some((status) => REACHED.has(status))
+  return statuses.includes('offline') && !statuses.some(isReached)
 }
 
 /** Сменился ли день с последнего прохода. Идёт чтение или ещё не читали — нет. */

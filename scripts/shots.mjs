@@ -288,7 +288,10 @@ const github = fakeGitHub({
 const BOTH_READ = `(document.querySelector('#root').innerText.match(/посчитано/g) ?? []).length >= 2`
 
 /** «Линия»: проход чтения кончился, узлы прошлого собраны. */
-const LINE_READY = `document.querySelector('.refresh button')?.disabled === false && document.querySelector('.line__past')`
+const LINE_READ = `document.querySelector('.refresh button')?.disabled === false && document.querySelector('.line__past')`
+
+/** И прежние недели дочитаны (Р-56). */
+const LINE_READY = `${LINE_READ} && !document.querySelector('.line__pasts [role=status]')`
 
 /** «Экран периода» открылся с блоками приложений. */
 const PERIOD_READY = `document.querySelector('.period-view section.block') && ${BOTH_READ}`
@@ -310,6 +313,18 @@ const says = (words) => `document.querySelector('#root').innerText.includes(${JS
 
 /** «Как было»: прежние недели дочитаны (Р-52). */
 const READ_OUT = `!document.querySelector('.past [role=status]')`
+
+/** Прежние недели сегодня ещё не дочитывали (Р-56). */
+const FORGET_HISTORY = `new Promise((resolve, reject) => {
+  const open = indexedDB.open(${JSON.stringify(config.dbName)});
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction('settings', 'readwrite');
+    tx.objectStore('settings').delete('historyDay');
+    tx.oncomplete = () => { open.result.close(); resolve(true); };
+    tx.onerror = () => reject(tx.error);
+  };
+})`
 
 /** «Настройки»: виден один раздел «Телеграм-бот», раскрыт, выбрана суббота. */
 const BOT_SATURDAY = `
@@ -347,6 +362,7 @@ const UNREAD_CHANGES = `
  * с одними нулями (Р-45); `onlyLongAgo` — только с ними; `unread` — с ними
  * и двумя непрочитанными (Р-48). `history` — что GitHub отвечает на запросы
  * истории среза: `hold` — молчит, `refuse` — отказывает; нет — отвечает.
+ * Такой экран открывается перезапуском: прочитанное за запуск не повторяется.
  * `dark` — в тёмной теме; `noPlans` — у свежих приложений планов нет (Р-55).
  */
 const SCREENS = [
@@ -355,6 +371,9 @@ const SCREENS = [
   { name: 'line-dark', hash: '/', apps: true, dark: true, ready: LINE_READY },
   { name: 'line-far', hash: '/', apps: true, ready: LINE_READY, then: `startsWith('button', 'Дальше — ').click();`, opened: says('день не назван'), after: `startsWith('button', 'Дальше — ').click();` },
   { name: 'line-no-plans', hash: '/', apps: true, noPlans: true, ready: LINE_READY, then: `byText('button', 'Обновить').click();`, opened: `${says(NO_PLANS)} && ${LINE_READY}` },
+  // Прежние недели всей семьи (Р-56): дочитываются; отказ — одной строкой, у каждого своя причина с именем репозитория.
+  { name: 'line-reading', hash: '/', apps: true, history: 'hold', ready: `${LINE_READ} && ${says('Дочитываю прежние недели…')}` },
+  { name: 'line-failed', hash: '/', apps: true, history: 'refuse', ready: `${LINE_READY} && document.querySelector('.line__pasts .history__failed')` },
   { name: 'week', hash: now('thisWeek'), apps: true, ready: `${PERIOD_READY} && document.querySelector('.bar__fill') && ${says('(«Пруд»)')}` },
   { name: 'month', hash: now('thisMonth'), apps: true, ready: `${PERIOD_READY} && document.querySelector('.bar__fill')` },
   { name: 'past-weeks', hash: now('thisWeek'), apps: true, ready: PERIOD_READY, then: OPEN_PAST, opened: `document.querySelector('.past .bar__fill') && ${says(HOLE.week.many)} && ${READ_OUT}` },
@@ -368,7 +387,7 @@ const SCREENS = [
   },
   // Прежние недели «Полки» (Р-52): ответы придержаны — «Дочитываю…», потом отпущены отказом — причина с именем репозитория.
   { name: 'past-reading', hash: now('thisWeek'), apps: true, history: 'hold', ready: PERIOD_READY, then: OPEN_SHELF_PAST, opened: says('Дочитываю прежние недели…') },
-  { name: 'past-failed', hash: now('thisWeek'), apps: true, history: 'refuse', ready: PERIOD_READY, then: OPEN_SHELF_PAST, opened: `document.querySelector('.past__failed')` },
+  { name: 'past-failed', hash: now('thisWeek'), apps: true, history: 'refuse', ready: PERIOD_READY, then: OPEN_SHELF_PAST, opened: `document.querySelector('.past .history__failed')` },
   { name: 'past-lost', hash: '/past?app=nowhere&key=gone', apps: true, ready: `document.querySelector('.past .stub')` },
   // «Экран периода» (Р-54): «Пруд» — из архива, у «Полки» среза нет; неделя не досчитана; пустая — в дыре архива, с шагами в обе стороны.
   { name: 'period-week', hash: periodHref('week', '2026-11-30'), apps: true, ready: `document.querySelector('.period-view .bar__fill') && ${says('посчитано только по 02.12')} && byText('button', ${JSON.stringify(NO_SLICE_TITLE)})` },
@@ -728,12 +747,18 @@ async function foldBack() {
 
 const setTheme = (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
 
+/** Прежний экран оставил историю непрочитанной или с отказом: следующему — новый запуск. */
+let isHistorySpoiled = false
+
 async function show(screen) {
   setHistoryMode(screen.history)
   setPlans(screen.noPlans === true)
   await setTheme(screen.dark ? 'dark' : 'light')
   await resize(PHONE, HEIGHT)
   await act(`location.hash = ${JSON.stringify(screen.hash)};`)
+  if (screen.history) await run(FORGET_HISTORY)
+  if (screen.history || isHistorySpoiled) await send('Page.reload')
+  isHistorySpoiled = screen.history !== undefined
   await sleep(500)
   let opened = await waitFor(screen.ready)
   if (opened && screen.then) {

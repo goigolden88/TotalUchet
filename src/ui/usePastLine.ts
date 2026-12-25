@@ -4,7 +4,8 @@
  *
  * В памяти — узлы, а не архив: за год в нём сотни срезов на приложение.
  * Пересобираются, пока «Линия» открыта, один раз после прохода чтения или пачки
- * записей от синхронизации, а не на каждую запись `seen`.
+ * записей от синхронизации, а не на каждую запись `seen`. Прежние недели (Р-56)
+ * — разом по приложению: пока его дочитывают, узлы держит `holdPast`.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -23,7 +24,7 @@ export function usePastLine(
   apps: readonly App[] | null,
   states: ReadonlyMap<string, AppState>,
   reading: number,
-): { past: PastLine | null; openLine: () => () => void } {
+): { past: PastLine | null; openLine: () => () => void; holdPast: () => () => void } {
   const day = useToday()
   const [past, setPast] = useState<PastLine | null>(null)
   const [isOpen, setOpen] = useState(false)
@@ -34,20 +35,47 @@ export function usePastLine(
   const latest = useRef({ states, reading })
   latest.current = { states, reading }
 
+  /** Архив пополнился, а узлы ещё прежние. */
+  const isStale = useRef(false)
+  /** Сколько приложений сейчас дочитывают прежние недели. */
+  const holds = useRef(0)
+
+  const renew = useCallback(() => {
+    if (!isStale.current) return
+    isStale.current = false
+    setArchive((count) => count + 1)
+  }, [])
+
+  // Запись стихла. Идёт чтение или дочитывание — узлы обновит их конец, ниже.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const settle = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => (latest.current.reading > 0 ? settle() : setArchive((count) => count + 1)), SETTLE_MS)
-    }
     const stop = db.onChange((event) => {
-      if (event.store === 'seen') settle()
+      if (event.store !== 'seen') return
+      isStale.current = true
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (latest.current.reading === 0 && holds.current === 0) renew()
+      }, SETTLE_MS)
     })
     return () => {
       clearTimeout(timer)
       stop()
     }
-  }, [])
+  }, [renew])
+
+  // Обычное чтение кончилось — узлы дочитывания не ждут, и начатое после него в них ещё не попало.
+  const isReading = reading > 0
+  useEffect(() => {
+    if (!isReading) renew()
+  }, [isReading, renew])
+
+  const holdPast = useCallback(() => {
+    holds.current++
+    return () => {
+      holds.current--
+      if (latest.current.reading === 0) renew()
+    }
+  }, [renew])
 
   // Последние срезы ещё читаются из базы — узлы вышли бы пустыми.
   const isReady = apps !== null && apps.every((app) => states.has(app.id))
@@ -72,5 +100,5 @@ export function usePastLine(
     return () => setOpen(false)
   }, [])
 
-  return { past, openLine }
+  return { past, openLine, holdPast }
 }

@@ -6,6 +6,7 @@ import { useHistory } from '../ui/useHistory.ts'
 import { usePlace } from '../ui/usePlace.ts'
 import { useSeen } from '../ui/useSeen.ts'
 import { GRAINS, grainFrom, pastHref, pastView, type PastRow } from '../view/past.ts'
+import { HistoryNote } from './HistoryNote.tsx'
 import type { FromPast } from './Period.tsx'
 import { FAMILY_TAB, LINE_TAB } from './tabs.ts'
 
@@ -68,16 +69,7 @@ export function Past() {
           </button>
         ))}
       </div>
-      {history.reading && (
-        <p className="muted" role="status">
-          Дочитываю прежние недели…
-        </p>
-      )}
-      {history.failed && (
-        <p className={history.failed.failure === 'offline' ? 'past__failed muted' : 'past__failed error'}>
-          Прежние недели не дочитаны: {history.failed.text}
-        </p>
-      )}
+      <HistoryNote reading={history.reading} failed={history.failed && { text: history.failed.text, isOffline: history.failed.failure === 'offline' }} />
       <p className="muted">Числа — как их посчитало приложение тогда. Правки задним числом сюда не попадают.</p>
 
       <ul className="plain metrics">

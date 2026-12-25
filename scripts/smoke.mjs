@@ -262,6 +262,17 @@ async function waitFor(expression, ms = 10_000) {
 /** «Линия»: проход чтения кончился, узлы прошлого собраны. */
 const LINE_READY = `document.querySelector('.refresh button')?.disabled === false && document.querySelector('.line__past')`
 
+/** «Линия» дочитывает прежние недели семьи (Р-56). */
+const LINE_HISTORY = `document.querySelector('.line__pasts [role=status]')`
+
+/** Открытая «Линия» прочитала срезы и всё, что собиралась дочитать. */
+async function lineSettled() {
+  await waitFor(LINE_READY)
+  await sleep(500)
+  await waitFor(`!${LINE_HISTORY}`)
+  await sleep(300)
+}
+
 /** «Экран периода» одного из четырёх нынешних отрезков — по его адресу. */
 async function openPeriod(id) {
   await go(oldBookmark(id, DAY))
@@ -423,17 +434,22 @@ const WALLET_FILES = {
 /** «Полка» — записи появляются в ней только к шагу «Спросить ИИ»: «Копия всей семьи» считает файлы. */
 const shelf = { files: { [FILE.path]: FILE.content, 'meta.json': '{"app":"polka","schemaVersion":1}\n' } }
 
-const github = fakeGitHub({
+/** Репозитории прогона: список живой — опечатка на время становится настоящим именем. */
+const repos = {
   [SHELF]: shelf,
   [BED]: { files: { 'meta.json': '{"app":"bed","schemaVersion":1}\n' } },
   [POND]: pond,
   [WALLET]: { files: WALLET_FILES },
   [GROVE]: dividedFiles('grove', GROVE_DAY, () => [row('grove.walks', 'Прогулки по роще', count(3))]),
   [BROOK]: dividedFiles('brook', DAY, (period) => BROOK_ROWS[period.grain]),
-})
+}
+const github = fakeGitHub(repos)
 
 /** Нет связи с GitHub — запросы обрываются, как без сети. */
 let githubDown = false
+
+/** Связь рвётся только на истории: срезы читаются, прежние недели — нет. */
+let historyDown = false
 
 /** Ответы истории (Р-52) ждут этого обещания — чтобы застать «Дочитываю…». */
 let historyHeld = Promise.resolve()
@@ -449,7 +465,7 @@ const CORS = [
 
 /** Ответ на перехваченный запрос к api.github.com — подставным GitHub. */
 async function answerGitHub({ requestId, request }) {
-  if (githubDown) {
+  if (githubDown || (historyDown && isHistory(request.url))) {
     await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
     return
   }
@@ -1084,6 +1100,7 @@ async function scenario(profile) {
   await past()
   await feed()
   await period()
+  await familyWeeks()
   await bundles()
   await botList()
   await familyCopy()
@@ -1148,12 +1165,14 @@ async function comeBack() {
  * Возвращение в приложение (Р-40): перечитывает срезы, если прошёл час или
  * сменился день; иначе, на других экранах и в фоне — ни одного запроса.
  * «Обновить» здесь нажимается один раз — узнать, сколько запросов в проходе.
+ * Прежние недели, которые «Линия» дочитывает следом (Р-56), — не в счёт.
  */
 async function comingBack() {
+  const ordinary = () => github.paths.flatMap((path, index) => (isHistory(path) ? [] : [github.auth[index]]))
   const count = async (step) => {
-    const before = github.paths.length
+    const before = ordinary().length
     await step()
-    return github.paths.length - before
+    return ordinary().length - before
   }
   const onePass = await count(async () => {
     await act(`byText('button', 'Обновить').click();`)
@@ -1214,7 +1233,7 @@ async function comingBack() {
   const renewed = await count(comeBack)
   check(
     'вернулся через два часа, а токен сменился — один проход, новым токеном',
-    renewed === onePass && github.auth.slice(-renewed).every((value) => value.endsWith(`${TOKEN}-2`)),
+    renewed === onePass && ordinary().slice(-renewed).every((value) => value.endsWith(`${TOKEN}-2`)),
     `запросов: ${renewed}, в проходе ${onePass}`,
   )
 
@@ -1351,7 +1370,8 @@ async function divided() {
  *
  * Дочитывание (Р-52): без связи дыра остаётся с причиной, и за этот запуск
  * повторов нет; после перезапуска со связью она закрывается прежними версиями
- * среза; ещё один перезапуск без связи — недели на месте.
+ * среза; ещё один перезапуск без связи — недели на месте. Перезапускается
+ * «Экран периода», а не «Линия»: она дочитала бы сама (Р-56).
  */
 const PAST_DAYS = 35
 
@@ -1375,16 +1395,23 @@ async function past() {
     await waitFor(`document.querySelector('.past h1')`)
   }
 
-  await openPeriod('lastWeek')
-  const linked = await act(`return fold('Полка').querySelectorAll('.names a').length + ' ' + fold('Полка').querySelectorAll('a.metric__link').length;`)
+  const relaunchOn = async (id) => {
+    await openPeriod(id)
+    await send('Page.reload')
+    await sleep(2000)
+    await waitFor(`document.querySelector('.period-view section.block')`)
+  }
+  await relaunchOn('lastWeek')
+  const linked =await act(`return fold('Полка').querySelectorAll('.names a').length + ' ' + fold('Полка').querySelectorAll('a.metric__link').length;`)
   check('«Экран периода»: нажимается строка, а не списки названий', linked === '0 1', String(linked))
 
-  const historyCount = () => github.paths.filter(isHistory).length
+  const launched = github.paths.length
+  const historyCount = () => github.paths.slice(launched).filter(isHistory).length
   const FAILED = 'Прежние недели не дочитаны'
   githubDown = true
   await run('window.scrollTo(0, 400)')
   await openRow()
-  await waitFor(`document.querySelector('.past__failed')`)
+  await waitFor(`document.querySelector('.history__failed')`)
   githubDown = false
   const weeks = await screen()
   check('«Как было» без связи: дыра остаётся, под переключателем — причина', has(weeks, `${FAILED}: нет связи`), line(weeks, FAILED))
@@ -1419,14 +1446,7 @@ async function past() {
     const known = told.filter((one) => one.date <= date)
     return { path: FILE.path, at: `${date}T12:00:00.000Z`, content: summaryFile(buildSummary(shelfSummary({ sessions: known, books: [] }, date), { sessions: known }, date)).content }
   })
-  const relaunch = async () => {
-    await go('/')
-    await send('Page.reload')
-    await sleep(2000)
-    await waitFor(LINE_READY)
-    await openPeriod('thisWeek')
-  }
-  await relaunch()
+  await relaunchOn('thisWeek')
   let release = () => {}
   historyHeld = new Promise((done) => (release = done))
   const beforeHistory = github.paths.length
@@ -1444,9 +1464,9 @@ async function past() {
   check('«Как было»: запросы — только два вида истории', asked.length > 0 && asked.every(isHistory), `запросов: ${asked.length}`)
 
   githubDown = true
-  await relaunch()
+  await relaunchOn('thisWeek')
   await openRow()
-  await waitFor(`document.querySelector('.past__failed')`)
+  await waitFor(`document.querySelector('.history__failed')`)
   const kept = await screen()
   check('«Как было»: после перезапуска без связи дочитанные недели на месте', isFilled(kept) && has(kept, FAILED), line(kept, FAILED))
   githubDown = false
@@ -1456,7 +1476,77 @@ async function past() {
   check('«Как было»: строка не нашлась — фраза и ссылка на «Линию»', has(lost, 'Строка не нашлась') && (await run(`document.querySelector('.past .stub a')?.getAttribute('href')`)) === '#/', line(lost, 'не нашлась'))
 
   await go('/')
-  await waitFor(`!document.querySelector('.refresh button').disabled`)
+  await lineSettled()
+}
+
+/**
+ * «Линия» дочитывает прежние недели всей семьи сама (Р-56): без захода
+ * в «Как было», приложения по одному; видимое стоит на месте, «Обновить»
+ * не ждёт; полный проход — раз в день. Опечатка здесь на время — настоящий
+ * репозиторий: непрочитанное приложение полного прохода не даёт.
+ */
+async function familyWeeks() {
+  const BACK = 2
+  const day = addDays(DAY, -7 * BACK)
+  const periods = summaryPeriods(day).map((period) => ({ ...period, through: null, metrics: [row('pond.visits', 'Выходы к пруду', count(17))] }))
+  pond.history = [{ path: FILE.path, at: `${day}T12:00:00.000Z`, content: summaryFile(buildSummary({ periods, attention: [] }, {}, day)).content }]
+  repos[TYPO] = { files: { 'meta.json': '{"app":"typo","schemaVersion":1}\n' } }
+  const relaunch = async () => {
+    await send('Page.reload')
+    await sleep(1500)
+    await waitFor(LINE_READY)
+  }
+  const node = (back) => `${nodeLink(periodTitle(periodFrom('week', addDays(DAY, -7 * back), DAY)))}.closest('.line__past')`
+  const text = () => run(`${node(BACK)}.innerText`)
+
+  // Срезы прочитались, а на истории связь пропала — одна строка на всех.
+  historyDown = true
+  await relaunch()
+  await waitFor(`document.querySelector('.history__failed')`)
+  await sleep(500)
+  const failed = await run(`[...document.querySelectorAll('.history__failed')].map((el) => el.textContent).join('|')`)
+  check('«Линия»: недели не дочитались — одна строка, кто и почему', failed === 'Прежние недели не дочитаны: Полка, Грядка, Опечатка в имени, Пруд — нет связи', String(failed))
+  historyDown = false
+
+  // Ответы придержаны: видно «Дочитываю…», лента прокручена к неделе ниже той, что пополнится.
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true })
+  let release = () => {}
+  historyHeld = new Promise((done) => (release = done))
+  const start = github.paths.length
+  await relaunch()
+  await waitFor(LINE_HISTORY)
+  const before = await text()
+  check('«Линия»: недели ещё нет — «среза нет», под «Прошлым» — «Дочитываю…»', /среза нет:.*Пруд/.test(before) && has(await screen(), 'Дочитываю прежние недели…'), line(before, 'среза нет'))
+  await act(`byText('button', 'Обновить').click();`)
+  await sleep(700)
+  check('«Обновить» дочитывания не ждёт', (await run(`document.querySelector('.refresh button').disabled`)) === false)
+  // Как в Safari: сам браузер место не держит.
+  await run(`document.body.style.overflowAnchor = 'none'`)
+  await run(`window.scrollBy(0, ${node(BACK + 1)}.getBoundingClientRect().top - 40)`)
+  await sleep(300)
+  const top = `Math.round(${node(BACK + 1)}.getBoundingClientRect().top)`
+  const topBefore = await run(top)
+  release()
+  await lineSettled()
+  const after = await text()
+  const topAfter = await run(top)
+  check('«Линия»: неделя появилась сама, без «Как было»', has(after, 'Выходы к пруду 17') && !has(after, 'Пруд,') && !/среза нет:.*Пруд/.test(after), after.replace(/\s+/g, ' '))
+  check('«Линия»: пополнилась выше — видимое осталось на месте', Math.abs(topAfter - topBefore) <= 1, `${topBefore} → ${topAfter}`)
+  const asked = github.paths.slice(start).filter(isHistory)
+  const order = asked.map((path) => path.split('/').slice(0, 2).join('/')).filter((repo, index, all) => repo !== all[index - 1])
+  check('«Линия»: приложения по одному, в порядке «Семьи», ничего дважды', order.join() === [SHELF, BED, TYPO, POND].join() && new Set(asked).size === asked.length, order.join(', '))
+
+  const second = github.paths.length
+  await relaunch()
+  await lineSettled()
+  const again = github.paths.slice(second).filter(isHistory).length
+  check('«Линия»: второе открытие за день — ни одного запроса к истории', again === 0 && has(await text(), 'Выходы к пруду 17'), `запросов: ${again}`)
+
+  delete repos[TYPO]
+  await send('Emulation.clearDeviceMetricsOverride')
+  await act(`byText('button', 'Обновить').click();`)
+  await sleep(300)
+  await lineSettled()
 }
 
 /**
