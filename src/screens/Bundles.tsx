@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { nextOrder } from '../app/apps.ts'
 import { checkBundle, rowId, takenRows } from '../app/bundles.ts'
 import { db } from '../app/core.ts'
@@ -7,6 +7,8 @@ import type { AppState } from '../reading/refresh.ts'
 import { nowIso } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
+import { replaceForm, useUnsavedForm } from '../ui/useUnsavedForm.ts'
 import { bundleBrief, formOptions, type ArchiveLabels, type RowOption } from '../view/bundles.ts'
 import { FAMILY_TAB, LINE_TAB } from './tabs.ts'
 
@@ -39,9 +41,14 @@ export function BundlesSection({
     setNote(`Связка «${bundle.name}» убрана`)
   }
 
+  /** Набрано ли в открытой форме связки: соседняя её закроет (Р-57). */
+  const typed = useRef(false)
+
   function start(target: string) {
-    setEditing(target)
-    setNote('')
+    replaceForm(typed, () => {
+      setEditing(target)
+      setNote('')
+    })
   }
 
   function done(text: string) {
@@ -71,7 +78,7 @@ export function BundlesSection({
             sub
           >
             {open ? (
-              <BundleForm bundle={bundle} bundles={bundles} apps={apps} states={states} archive={archive} onDone={done} />
+              <BundleForm bundle={bundle} bundles={bundles} apps={apps} states={states} archive={archive} typed={typed} onDone={done} />
             ) : (
               <div className="family__app">
                 <BundleRows bundle={bundle} apps={apps} states={states} archive={archive} />
@@ -90,7 +97,7 @@ export function BundlesSection({
       })}
 
       {current === 'new' ? (
-        <BundleForm key="new" bundle={null} bundles={bundles} apps={apps} states={states} archive={archive} onDone={done} />
+        <BundleForm key="new" bundle={null} bundles={bundles} apps={apps} states={states} archive={archive} typed={typed} onDone={done} />
       ) : (
         <div className="row">
           <button type="button" className="btn btn--primary" onClick={() => start('new')}>
@@ -134,12 +141,23 @@ function BundleForm({
   apps,
   states,
   archive,
+  typed,
   onDone,
-}: Shared & { bundle: Bundle | null; bundles: readonly Bundle[]; onDone: (note: string) => void }) {
+}: Shared & {
+  bundle: Bundle | null
+  bundles: readonly Bundle[]
+  typed: RefObject<boolean>
+  onDone: (note: string) => void
+}) {
   const [name, setName] = useState(bundle?.name ?? '')
   const [order, setOrder] = useState(String(bundle?.order ?? nextOrder(bundles)))
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set((bundle?.rows ?? []).map(rowId)))
   const [problems, setProblems] = useState<string[]>([])
+
+  // Строки — списком по порядку: флажок сняли и вернули — это не правка (Р-57).
+  const draft = { name, order, rows: [...chosen].sort() }
+  const [begin] = useState(draft)
+  useUnsavedForm(differs(begin, draft), typed)
 
   const taken = takenRows(bundles, bundle?.id ?? null)
   const form = formOptions(bundle?.rows ?? [], apps, states, archive, taken)

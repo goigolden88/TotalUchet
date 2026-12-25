@@ -7,7 +7,9 @@ import { askFileName, OWN_QUESTION, questionText, sizeText } from '../shared/cor
 import { formatPeriod } from '../shared/core/dates.ts'
 import { canShareFiles, copyText, deliver } from '../shared/ui/deliver.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useReading } from '../ui/reading.tsx'
 import { useAskApps, type AskRow } from '../ui/useAskApps.ts'
 import { useToken } from '../ui/useToken.ts'
@@ -41,6 +43,9 @@ export function Ask() {
   const chosen =
     wanted === OWN_QUESTION || questions.some((each) => each.id === wanted) ? (wanted ?? '') : (questions[0]?.id ?? OWN_QUESTION)
   const [own, setOwn] = useState('')
+  /** Свой вопрос, который уже унесли: терять в нём нечего (Р-57). */
+  const [given, setGiven] = useState('')
+  useUnsaved(differs('', own) && differs(given, own))
   const question = questionText(questions, chosen, own)
 
   const [sharable] = useState(canShareFiles)
@@ -60,12 +65,18 @@ export function Ask() {
     setManual(false)
   }
 
+  /** Текст ушёл. Отдали с готовым вопросом — свой, набранный раньше, остался здесь. */
+  function carried() {
+    if (chosen === OWN_QUESTION) setGiven(own)
+  }
+
   async function send() {
     if (text === null) return
     changed()
     setBusy(true)
     try {
       const sent = await deliver(sharable ? 'share' : 'file', name, text, 'text/plain')
+      if (sent) carried()
       if (sent) setNote(sharable ? 'Файл отправлен.' : `Файл ${name} сохранён — приложи его в беседе с ИИ.`)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Неизвестная ошибка')
@@ -78,6 +89,7 @@ export function Ask() {
     if (text === null) return
     changed()
     if (await copyText(text)) {
+      carried()
       setNote('Скопировано — вставь в беседу с ИИ.')
     } else {
       setManual(true)
