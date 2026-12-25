@@ -253,6 +253,22 @@ describe('форма связки (Р-21)', () => {
     expect(form.removed).toEqual([{ row: { app: 'gone', key: 'x.count' }, label: 'Счёт', taken: null, missing: false }])
   })
 
+  it('отмеченная строка пропала из среза или приложение убрали — остаётся, с подписью, с которой отметили; повтор — одна (Р-59)', () => {
+    const picked = [
+      { app: 'garden', key: 'beds.old' },
+      { app: 'garden', key: 'beds.old', label: 'Прополка' },
+      { app: 'gone', key: 'x.count', label: 'Счёт' },
+      { app: 'garden', key: 'beds.water', label: 'Поливы' },
+    ]
+    const form = formOptions(picked, APPS, STATES, new Map(), new Map())
+    expect(form.apps[1]?.options.map((option) => [option.label, option.missing])).toEqual([
+      ['Поливы', false],
+      ['Урожай', false],
+      ['Прополка', true],
+    ])
+    expect(form.removed).toEqual([{ row: { app: 'gone', key: 'x.count' }, label: 'Счёт', taken: null, missing: false }])
+  })
+
   it('среза нет — выбрать нечего, и это сказано', () => {
     const form = formOptions([], [GONE], new Map(), new Map(), new Map())
     expect(form.apps[0]).toEqual({ app: GONE, options: [], note: 'среза ещё не видели — выбрать нечего' })

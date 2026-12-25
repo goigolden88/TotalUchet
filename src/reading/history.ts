@@ -85,7 +85,19 @@ function sliceOf(file: unknown): { sha: string; summary: Summary } | null {
   }
 }
 
-/** Дочитать недостающие недели приложения в архив. Не кидает: что успело прочитаться — сохранено. */
+/**
+ * GitHub просит подождать, а не отказывает в правах, — правило клиента ядра (Р-59):
+ * часовой лимит виден нулевым остатком, лимит на частоту — `Retry-After` или словами.
+ */
+async function limited(response: Response): Promise<boolean> {
+  const { status, headers } = response
+  if (status === 429) return true
+  if (status !== 403) return false
+  if (headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after')) return true
+  return /rate limit/i.test(await response.text().catch(() => ''))
+}
+
+/** Дочитать недостающие недели приложения в архив.Не кидает: что успело прочитаться — сохранено. */
 export async function readHistory({
   app,
   token,
@@ -124,8 +136,8 @@ export async function readHistory({
     const { status } = response
     if (status === noneStatus) return null
     if (!response.ok) {
-      const isLimited = response.headers.get('x-ratelimit-remaining') === '0'
-      throw new GitHubError(`GitHub ответил ${status}`, { status, badToken: status === 401 || (status === 403 && !isLimited) })
+      const isLimited = await limited(response)
+      throw new GitHubError(`GitHub ответил ${status}`, { status, badToken: status === 401 || (status === 403 && !isLimited), temporary: isLimited })
     }
     let body: string
     try {

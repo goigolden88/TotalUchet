@@ -347,6 +347,37 @@ const FORGET_HISTORY = `new Promise((resolve, reject) => {
   };
 })`
 
+/**
+ * Связка для снимка формы (Р-59): строка из среза, строка, которой в нём нет,
+ * и строка убранного приложения. `isPut` — положить, иначе — убрать: другим
+ * экранам она ни к чему.
+ */
+const BUNDLE_ID = '01JSHOTSBUNDLE000000000000'
+const setBundle = (isPut) => `new Promise((resolve, reject) => {
+  const open = indexedDB.open(${JSON.stringify(config.dbName)});
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction(['apps', 'bundles'], 'readwrite');
+    const bundles = tx.objectStore('bundles');
+    if (${isPut}) tx.objectStore('apps').getAll().onsuccess = (event) => {
+      const app = event.target.result.find((each) => each.name === 'Пруд').id;
+      const rows = [{ app, key: 'pond.visits' }, { app, key: 'pond.group.мостки' }, { app: 'gone', key: 'glade.walks' }];
+      bundles.put({ id: ${JSON.stringify(BUNDLE_ID)}, updatedAt: ${JSON.stringify(NOW)}, name: 'Прогулки у воды', order: 1, rows });
+    };
+    else bundles.delete(${JSON.stringify(BUNDLE_ID)});
+    tx.oncomplete = () => { open.result.close(); resolve(true); };
+    tx.onerror = () => reject(tx.error);
+  };
+})`
+
+/** «Сохранить» в форме связки, когда база не пишет: место кончилось. */
+const SAVE_REFUSED = `
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); };
+  document.querySelector('form.form button[type=submit]').click();
+  setTimeout(() => { IDBObjectStore.prototype.put = put; }, 300);
+`
+
 /** «Настройки»: виден один раздел «Телеграм-бот», раскрыт, выбрана суббота. */
 const BOT_SATURDAY = `
   const bot = byText('button', 'Телеграм-бот');
@@ -385,7 +416,8 @@ const UNREAD_CHANGES = `
  * истории среза: `hold` — молчит, `refuse` — отказывает; нет — отвечает.
  * Такой экран открывается перезапуском: прочитанное за запуск не повторяется.
  * `dark` — в тёмной теме; `noPlans` — у свежих приложений планов нет (Р-55);
- * `errors` — приложения прислали ошибки (Р-58).
+ * `errors` — приложения прислали ошибки (Р-58); `bundle` — в базе есть связка,
+ * тоже перезапуском.
  */
 const SCREENS = [
   { name: 'line-empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -427,6 +459,16 @@ const SCREENS = [
     ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}`,
     then: `byText('button', 'Добавить приложение').click();`,
     opened: `document.querySelector('input[name=dataRepo]')`,
+  },
+  // Форма связки (Р-59): строки, которых в срезе нет, — с пометкой; запись не вышла — сказано, набранное на месте.
+  {
+    name: 'family-bundle',
+    hash: `/family?bundle=${BUNDLE_ID}`,
+    apps: true,
+    bundle: true,
+    ready: `document.querySelector('input[name=bundleName]') && ${says('нет в последнем срезе')} && ${says('приложение убрано')}`,
+    then: SAVE_REFUSED,
+    opened: says('не записалось'),
   },
   { name: 'settings', hash: '/settings', apps: true, ready: `byText('h1', 'Настройки') && document.querySelector('.fold__btn')` },
   // Один раздел «Телеграм-бот» с выбранной субботой (Р-44); соседние скрыты — их меряет `settings`.
@@ -774,6 +816,9 @@ const setTheme = (value) => send('Emulation.setEmulatedMedia', { features: [{ na
 /** Прежний экран оставил историю непрочитанной или с отказом: следующему — новый запуск. */
 let isHistorySpoiled = false
 
+/** Связка для снимка формы — в базе. */
+let isBundlePut = false
+
 async function show(screen) {
   setHistoryMode(screen.history)
   setPlans(screen.noPlans === true)
@@ -782,7 +827,12 @@ async function show(screen) {
   await resize(PHONE, HEIGHT)
   await act(`location.hash = ${JSON.stringify(screen.hash)};`)
   if (screen.history) await run(FORGET_HISTORY)
-  if (screen.history || isHistorySpoiled) await send('Page.reload')
+  const isBundleMoved = isBundlePut !== (screen.bundle === true)
+  if (isBundleMoved) {
+    isBundlePut = !isBundlePut
+    await run(setBundle(isBundlePut))
+  }
+  if (screen.history || isHistorySpoiled || isBundleMoved) await send('Page.reload')
   isHistorySpoiled = screen.history !== undefined
   await sleep(500)
   let opened = await waitFor(screen.ready)

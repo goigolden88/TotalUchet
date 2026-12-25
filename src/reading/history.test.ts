@@ -222,6 +222,19 @@ describe('не вышло целиком (Р-52)', () => {
     expect(await read(fakeGitHub({}))).toEqual(failed('noAccess'))
   })
 
+  it('GitHub просит подождать — лимит, а не права; 403 без всего — права (Р-59)', async () => {
+    const answer = async (status: number, headers: Record<string, string>, body: string) => {
+      const result = await read({ fetch: async () => new Response(body, { status, headers }) })
+      return result.kind === 'failed' ? result.failure : result.kind
+    }
+    const refused = JSON.stringify({ message: 'Resource not accessible by personal access token' })
+    expect(await answer(403, { 'retry-after': '60' }, refused)).toBe('limit')
+    expect(await answer(429, {}, refused)).toBe('limit')
+    expect(await answer(403, { 'x-ratelimit-remaining': '4000' }, JSON.stringify({ message: 'You have exceeded a secondary rate limit.' }))).toBe('limit')
+    expect(await answer(403, { 'x-ratelimit-remaining': '4000' }, refused)).toBe('noRights')
+    expect(await answer(403, {}, '')).toBe('noRights')
+  })
+
   it('имя репозитория не разобралось — ни одного запроса', async () => {
     const github = gitHubWith({})
     expect(await read(github, { app: { ...APP, dataRepo: 'не имя' } })).toMatchObject({ kind: 'failed', failure: 'badRepo' })

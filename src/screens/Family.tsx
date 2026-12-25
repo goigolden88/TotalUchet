@@ -10,6 +10,7 @@ import { nowIso } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
+import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useArchiveLabels, useBundles } from '../ui/useBundles.ts'
 import { useTitle } from '../ui/useTitle.ts'
@@ -46,13 +47,23 @@ export function Family() {
   // null — формы нет; 'new' — новое приложение; иначе — правка этого.
   const [editing, setEditing] = useState<App | 'new' | null>(null)
   const [note, setNote] = useState('')
+  /** Приложение, которое убрать не вышло, — и почему. */
+  const [failed, setFailed] = useState<{ id: string; text: string } | null>(null)
+  const { busy, once } = useOnce()
   /** Набрано ли в открытой форме приложения: соседняя её закроет (Р-57). */
   const typed = useRef(false)
 
   async function drop(app: App) {
     if (!window.confirm(`Убрать «${app.name}» из семьи? Увиденные срезы останутся в архиве.`)) return
-    await db.remove('apps', app.id)
-    setNote(`«${app.name}» убрано`)
+    setFailed(null)
+    try {
+      await once(async () => {
+        await db.remove('apps', app.id)
+        setNote(`«${app.name}» убрано`)
+      })
+    } catch (failure) {
+      setFailed({ id: app.id, text: notSaved(failure) })
+    }
   }
 
   return (
@@ -87,10 +98,11 @@ export function Family() {
                   <button type="button" className="btn" onClick={() => start(app)}>
                     Поправить
                   </button>
-                  <button type="button" className="btn btn--danger" onClick={() => void drop(app)}>
+                  <button type="button" className="btn btn--danger" disabled={busy} onClick={() => void drop(app)}>
                     Убрать
                   </button>
                 </div>
+                {failed?.id === app.id && <div className="error">{failed.text}</div>}
               </div>
             )}
           </Fold>
@@ -139,6 +151,7 @@ export function Family() {
     replaceForm(typed, () => {
       setEditing(target)
       setNote('')
+      setFailed(null)
     })
   }
 
@@ -254,6 +267,7 @@ function AppForm({
       : { name: '', dataRepo: '', site: '', order: String(order) },
   )
   const [problems, setProblems] = useState<string[]>([])
+  const { busy, once } = useOnce()
   const [begin] = useState(input)
   useUnsavedForm(differs(begin, input), typed)
 
@@ -274,8 +288,15 @@ function AppForm({
       setProblems(checked.problems)
       return
     }
-    await db.put('apps', app ? { ...app, ...checked.fields } : { id: ulid(), updatedAt: nowIso(), ...checked.fields })
-    onDone(app ? `«${checked.fields.name}» поправлено` : `«${checked.fields.name}» добавлено`)
+    setProblems([])
+    try {
+      await once(async () => {
+        await db.put('apps', app ? { ...app, ...checked.fields } : { id: ulid(), updatedAt: nowIso(), ...checked.fields })
+        onDone(app ? `«${checked.fields.name}» поправлено` : `«${checked.fields.name}» добавлено`)
+      })
+    } catch (failure) {
+      setProblems([notSaved(failure)])
+    }
   }
 
   return (
@@ -313,7 +334,7 @@ function AppForm({
         <button type="button" className="btn" onClick={() => onDone('')}>
           Отмена
         </button>
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           Сохранить
         </button>
       </div>
