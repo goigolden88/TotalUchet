@@ -42,7 +42,7 @@ import { config } from '../src/app/config.ts'
 import { CHANGES } from '../src/changes.ts'
 import { askFileName } from '../src/shared/core/ask.ts'
 import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
-import { errorsFile } from '../src/shared/core/errors.ts'
+import { errorsFile, gatherErrors, parseErrors } from '../src/shared/core/errors.ts'
 import { blobSha } from '../src/shared/core/github.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
@@ -2090,6 +2090,135 @@ async function unsavedScenario() {
   await waitFor(`!document.querySelector('.refresh button').disabled`)
 }
 
+/** Запись в хранилище приложения мимо экрана — как из соседнего окна; `body` получает `store` и отдаёт запрос. */
+const inStore = (store, body) => run(`new Promise((done, fail) => {
+  const open = indexedDB.open(${JSON.stringify(config.dbName)});
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction(${JSON.stringify(store)}, 'readwrite');
+    const ask = ((store) => ${body})(tx.objectStore(${JSON.stringify(store)}));
+    tx.oncomplete = () => { open.result.close(); done(ask.result); };
+    tx.onerror = () => fail(tx.error);
+  };
+})`)
+
+/**
+ * Отмеченное и скрытое не пропадает (Р-59): строка связки, ушедшая из среза
+ * или вместе с приложением, — в форме и в записи; сбой записи назван, набранное
+ * на месте; отметка «скрыто» из соседнего окна цела после «Скрыть» здесь.
+ */
+async function keptScenario() {
+  const POOL = 'Пруд рядом'
+  const NAME = 'Улов отдельно'
+  const inBlock = async (title, label) => {
+    await act(`[...fold(${JSON.stringify(title)}).querySelectorAll('button')].find((el) => el.textContent === ${JSON.stringify(label)}).click();`)
+    await sleep(400)
+  }
+  const save = async () => {
+    await act(`document.querySelector('form.form button[type=submit]').click();`)
+    await sleep(500)
+  }
+  /** База не пишет, пока не вернут: место кончилось. */
+  const writes = (works) =>
+    run(works ? `IDBObjectStore.prototype.put = window.realPut; true` : `window.realPut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = () => { throw new Error('места нет') }; true`)
+  /** Строка формы с этой подписью: текст и стоит ли флажок. */
+  const option = async (label) =>
+    String(await act(`
+      const box = [...document.querySelectorAll('label.check')].find((el) => el.innerText.startsWith(${JSON.stringify(label)}));
+      return box ? box.querySelector('input').checked + ' ' + box.innerText : 'строки нет';
+    `)).replace(/ /g, ' ')
+  const keys = async () => (await inStore('bundles', 'store.getAll()')).find((bundle) => bundle.name === NAME)?.rows.map((each) => each.key).sort().join(' ')
+
+  // ── Связка: срез без отмеченной строки пришёл, пока форма открыта.
+  await go('/family')
+  await addApp(POOL, POND, 'https://example.org/pool/')
+  await waitFor(`document.body.innerText.includes('${POOL}')`)
+  await sleep(1000)
+  await act(`byText('button', 'Новая связка').click();`)
+  await sleep(300)
+  await act(`set(document.querySelector('input[name=bundleName]'), ${JSON.stringify(NAME)});`)
+  await act(pick('Улов'))
+  await sleep(200)
+  pond.files = pondFile(false)
+  await shiftClock(2 * 60 * 60_000)
+  await comeBack()
+  await waitFor(`document.querySelector('form.form').innerText.includes('нет в последнем срезе')`)
+  const lost = await option('Улов')
+  check('форма связки: отмеченная строка ушла из среза — осталась, отмечена, с пометкой', /^true Улов · нет в последнем срезе/.test(lost), lost)
+
+  await writes(false)
+  await save()
+  const refused = await act(`return document.querySelector('form.form .error')?.innerText ?? '';`)
+  check('связка не записалась — сказано в форме, набранное на месте', has(refused, 'не записалось') && (await run(`document.querySelector('input[name=bundleName]').value`)) === NAME && (await option('Улов')).startsWith('true'), refused)
+  await writes(true)
+  await save()
+  check('связка записана вместе с ушедшей строкой', has(await screen(), `Связка «${NAME}» заведена`) && (await keys()) === 'pond.fish', String(await keys()))
+
+  // ── Приложение: сбой «Убрать» и формы; потом убрано, пока открыта форма связки.
+  await run('window.confirm = () => true')
+  await writes(false)
+  await inBlock(POOL, 'Убрать')
+  check('«Убрать» приложение не вышло — сказано в его блоке', has(await act(`return fold(${JSON.stringify(POOL)}).innerText;`), 'не записалось'))
+  await inBlock(NAME, 'Убрать')
+  check('«Убрать» связку не вышло — сказано в её блоке', has(await act(`return fold(${JSON.stringify(NAME)}).innerText;`), 'не записалось'))
+  await inBlock('Грядка', 'Поправить')
+  await act(`set(document.querySelector('input[name=name]'), 'Грядка в тени');`)
+  await sleep(100)
+  await save()
+  check('приложение не записалось — сказано в форме, набранное на месте', has(await act(`return document.querySelector('form.form .error')?.innerText ?? '';`), 'не записалось') && (await run(`document.querySelector('input[name=name]').value`)) === 'Грядка в тени')
+  await writes(true)
+  await inBlock('Грядка', 'Отмена')
+
+  await inBlock(NAME, 'Поправить')
+  await act(pick('Выходы к пруду'))
+  await sleep(200)
+  await inBlock(POOL, 'Убрать')
+  // «Улова» нет уже и в архиве: сегодняшний срез лёг поверх прежнего — вместо подписи ключ (Р-20).
+  const [visits, fish] = [await option('Выходы к пруду'), await option('pond.fish')]
+  check('форма связки: приложение убрали — отмеченное осталось с пометкой', [visits, fish].every((each) => each.startsWith('true') && has(each, 'приложение убрано')), `${visits} | ${fish}`)
+  await save()
+  check('связка записана со строками убранного приложения', (await keys()) === 'pond.fish pond.visits', String(await keys()))
+
+  // ── «Скрыть» в двух окнах: соседнее — записью в базу мимо экрана.
+  await shiftClock(0)
+  const files = shelf.files
+  const at = new Date().toISOString()
+  const WORDS = ['здесь', 'в соседнем окне', 'потом в соседнем']
+  const file = errorsFile('01JPHONE', { device: 'Android, Chrome', built: at, errors: WORDS.map((word) => ({ at, first: at, count: 1, message: `Error: скрыта ${word}`, where: '#/', built: at })) })
+  shelf.files = { ...files, [file.path]: file.content }
+  const marks = gatherErrors([{ id: file.path, file: parseErrors(file.content) }], Date.now())
+  const markOf = (word) => marks.find(({ message }) => message.endsWith(`скрыта ${word}`)).marks
+  const hidden = async () => (await inStore('settings', `store.get('errorsHidden')`))?.value?.[SHELF_ID] ?? []
+  const neighbour = async (...words) => {
+    const value = { [SHELF_ID]: [...(await hidden()), ...words.flatMap(markOf)] }
+    await inStore('settings', `store.put(${JSON.stringify({ key: 'errorsHidden', value })})`)
+  }
+  const block = async () => (await act(`return fold(${JSON.stringify(ERRORS_TITLE)})?.innerText ?? null;`)) ?? 'блока нет'
+
+  await go('/')
+  await lineSettled()
+  await waitFor(`document.body.innerText.includes(${JSON.stringify(ERRORS_TITLE)})`)
+  await act(`byText('button', ${JSON.stringify(ERRORS_TITLE)}).click();`)
+  await sleep(300)
+  const all = await block()
+  check('«Ошибки приложений»: видны все три', WORDS.every((word) => has(all, `скрыта ${word}`)), all.split('\n')[0])
+  await neighbour(WORDS[1])
+  await act(`[...fold(${JSON.stringify(ERRORS_TITLE)}).querySelectorAll('.errors__list > *')].find((el) => el.innerText.includes(${JSON.stringify(`скрыта ${WORDS[0]}`)})).querySelectorAll('button').forEach((el) => { if (el.textContent === 'Скрыть') el.click(); });`)
+  await sleep(500)
+  const kept = await hidden()
+  const rest = await block()
+  check('«Скрыть» здесь не стирает скрытое в соседнем окне', WORDS.slice(0, 2).every((word) => markOf(word).every((mark) => kept.includes(mark))) && !has(rest, `скрыта ${WORDS[1]}`) && has(rest, `скрыта ${WORDS[2]}`), rest.replace(/\n/g, ' '))
+  await neighbour(WORDS[2])
+  await run(`window.dispatchEvent(new Event('focus'))`)
+  await sleep(500)
+  check('вернулся в окно — скрытое в соседнем скрыто и здесь', (await block()) === 'блока нет')
+  await send('Page.reload')
+  await sleep(1500)
+  await lineSettled()
+  check('после перезагрузки скрыты все', (await block()) === 'блока нет' && (await hidden()).length === WORDS.length, `отметок: ${(await hidden()).length}`)
+  shelf.files = files
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
 /*
@@ -2209,8 +2338,8 @@ const PARTS = {
   line: [seedFamily, pastScenario, feedScenario, periodScenario, familyWeeksScenario, errorsScenario],
   // Связки убирают «Пруд»: списку для бота и копии нужно убранное приложение.
   bundles: [seedWeeks, bundlesScenario, botListScenario, familyCopyScenario],
-  // Длинный и один: правит приложения, связку и название и сам возвращает их как были.
-  forms: [seedBundle, unsavedScenario],
+  // `unsavedScenario` правит приложения, связку и название и сам возвращает их как были.
+  forms: [seedBundle, unsavedScenario, keptScenario],
   back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario],
 }
 

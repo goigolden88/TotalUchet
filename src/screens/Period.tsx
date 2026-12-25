@@ -102,7 +102,10 @@ export function Period() {
           <p className="muted period">{NO_SLICES}</p>
           {past && (
             <>
-              <p className="muted">Пропущенные недели дочитывает «Как было» — у каждого приложения свои.</p>
+              <p className="muted">
+                Пропущенные недели дочитывают вкладка «{LINE_TAB.name}» — раз в день, у всех приложений — и «Как было» — у
+                того, чья строка открыта.
+              </p>
               <Link className="btn" to={past}>
                 Как было
               </Link>

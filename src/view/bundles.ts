@@ -159,24 +159,31 @@ export type FormOptions = {
   removed: RowOption[]
 }
 
+/** Строка, которую форма держит, что бы ни стало со срезом. `label` — подпись, с которой её отметили. */
+export type OwnRow = BundleRow & { label?: string }
+
 /**
  * Что показать в форме: строки последних срезов по приложениям в порядке
- * человека, в порядке хозяина. Строки связки, которых в срезе нет, — следом,
- * с пометкой; строки убранных приложений — отдельно.
+ * человека, в порядке хозяина. Строки связки и отмеченные в форме (Р-59),
+ * которых в срезе нет, — следом, с пометкой; строки убранных приложений —
+ * отдельно. Повтор в `own` — одна строка.
  */
 export function formOptions(
-  own: readonly BundleRow[],
+  own: readonly OwnRow[],
   apps: readonly App[],
   states: ReadonlyMap<string, AppState>,
   archive: ArchiveLabels,
   taken: ReadonlyMap<string, string>,
 ): FormOptions {
   const option = (row: BundleRow, label: string, missing: boolean): RowOption => ({
-    row,
+    row: { app: row.app, key: row.key },
     label,
     taken: taken.get(rowId(row)) ?? null,
     missing,
   })
+  const kept = [...new Map(own.map((row) => [rowId(row), row])).values()]
+  /** Подпись строки, которой в срезе нет: из архива, с какой отметили, иначе — ключ. */
+  const lostLabel = ({ app, key, label }: OwnRow) => archive.get(app)?.get(key) ?? label ?? key
 
   const result: FormOptions = { apps: [], removed: [] }
   for (const app of apps) {
@@ -184,16 +191,16 @@ export function formOptions(
     const choices = summary ? rowChoices(summary) : []
     const options = choices.map((choice) => option({ app: app.id, key: choice.key }, choice.label, false))
     const listed = new Set(choices.map((choice) => choice.key))
-    for (const row of own) {
+    for (const row of kept) {
       if (row.app !== app.id || listed.has(row.key)) continue
-      options.push(option(row, labelOf(row.key, choices, archive.get(app.id)), true))
+      options.push(option(row, lostLabel(row), true))
     }
     result.apps.push({ app, options, note: summary ? '' : 'среза ещё не видели — выбрать нечего' })
   }
 
   const live = new Set(apps.map((app) => app.id))
-  for (const row of own) {
-    if (!live.has(row.app)) result.removed.push(option(row, archive.get(row.app)?.get(row.key) ?? row.key, false))
+  for (const row of kept) {
+    if (!live.has(row.app)) result.removed.push(option(row, lostLabel(row), false))
   }
   return result
 }
