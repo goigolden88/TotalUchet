@@ -9,16 +9,18 @@ import { ChangeList } from '../shared/screens/WhatsNew.tsx'
 import { backupNote, backupSummary } from '../shared/ui/backup.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import type { App } from '../app/model.ts'
 import { botList, isListStale, LIST_FILE, listCore, listText, type BotList } from '../bot/list.ts'
 import { DEFAULT_LAST_DAY, isLastDay, LAST_DAYS, lastDayHint, type LastDay } from '../bot/schedule.ts'
 import { anyCopied, copyFamily, copyFileName, copyLine, ownRepo, type AppCopy } from '../reading/copy.ts'
 import { checkAccess, type Access } from '../reading/read.ts'
-import { DEFAULT_TITLE, MAX_TITLE } from '../ui/title.ts'
+import { DEFAULT_TITLE, MAX_TITLE, titleOf } from '../ui/title.ts'
 import { useApps } from '../ui/useApps.ts'
 import { useBase, type BaseCounts } from '../ui/useBase.ts'
 import { useKnownList } from '../ui/useKnownList.ts'
@@ -185,15 +187,21 @@ function AccessSection() {
   )
 }
 
-/** Своё название приложения на этом устройстве (Р-03). */
+/**
+ * Своё название приложения на этом устройстве (Р-03). Поле не трогали —
+ * в нём нынешнее название, даже если база прочиталась позже экрана.
+ * Несохранённое — против записанного и тем видом, каким запишется (Р-57).
+ */
 function TitleSection() {
   const title = useTitle()
-  const [draft, setDraft] = useState(title)
+  const [draft, setDraft] = useState<string | null>(null)
   const [note, setNote] = useState('')
+  const typed = draft ?? title
+  useUnsaved(differs(title, titleOf(typed)))
 
   async function save() {
     try {
-      await saveTitle(draft)
+      await saveTitle(typed)
       setNote('Сохранено')
     } catch (error) {
       setNote(`Не сохранилось: ${describe(error)}`)
@@ -213,7 +221,7 @@ function TitleSection() {
           <span>Как называть приложение на этом устройстве</span>
           <input
             name="title"
-            value={draft}
+            value={typed}
             maxLength={MAX_TITLE}
             onChange={(event) => {
               setDraft(event.target.value)

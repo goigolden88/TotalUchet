@@ -5,6 +5,7 @@ import { App } from './app.tsx'
 import { db, sync } from './app/core.ts'
 import { listenInstall } from './shared/ui/install.ts'
 import { listenErrors } from './shared/ui/report.ts'
+import { updateQuietly } from './shared/ui/update.ts'
 import { dropReadToken } from './ui/useToken.ts'
 import { loadTitle } from './ui/useTitle.ts'
 // Каркас стилей ядра — первым, свои экраны и акцент — после.
@@ -49,18 +50,6 @@ sync.startAutoSync()
 // Прежний токен чтения — с устройства: срезы читаются токеном «семья» (Р-33).
 void dropReadToken().catch(() => {})
 
-registerSW({
-  immediate: true,
-  onRegisteredSW(_url, registration) {
-    // Установленное приложение может неделями не запускаться с нуля. Без
-    // периодической проверки оно не узнает о новой сборке: запрос на
-    // обновление уходит только при холодном старте.
-    if (!registration) return
-    setInterval(
-      () => {
-        void registration.update()
-      },
-      60 * 60 * 1000,
-    )
-  },
-})
+// Новая версия не перезагружает страницу посреди начатой формы (Я-55, Р-57);
+// ежечасная проверка обновления — внутри.
+updateQuietly(registerSW, db)

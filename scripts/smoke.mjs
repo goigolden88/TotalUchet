@@ -1805,6 +1805,203 @@ async function bundlesScenario() {
   check('«Линия»: убранного приложения нет', !has(await screen(), 'Пруд'))
 }
 
+/**
+ * Набранное не пропадает молча (Р-57, Я-64 ядра): приложение, связка, свой
+ * вопрос для ИИ и название спрашивают на «Назад», вкладку, соседнюю форму
+ * и тап по заголовку блока; записанное и чистое — нет. В конце имена, связка,
+ * название и файлы «Полки» — как были: следующие проверки их сверяют.
+ */
+async function unsavedScenario() {
+  const asked = () => run(`Boolean(document.querySelector('dialog.leave[open]'))`)
+  const hash = () => run('location.hash')
+  const value = (name) => run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+  const type = async (name, text) => {
+    await act(`set(document.querySelector('[name="${name}"]'), ${JSON.stringify(text)});`)
+    await sleep(200)
+  }
+  const answer = async (label) => {
+    await act(`byText('dialog.leave button', ${JSON.stringify(label)}).click();`)
+    await sleep(700)
+  }
+  const back = async () => {
+    await run('history.back()')
+    await sleep(700)
+  }
+  /** Вкладка нижней панели — так уходит человек; адрес под ней остаётся «откуда пришёл». */
+  const tab = async (href) => {
+    await act(`document.querySelector('nav.tabs a[href="${href}"]').click();`)
+    await sleep(700)
+  }
+  /** Кнопка формы, в которой стоит поле: «Отмена» и «Сохранить» на экране не одни. */
+  const press = async (name, label) => {
+    await act(`[...document.querySelector('[name="${name}"]').closest('form').querySelectorAll('button')].find((el) => el.textContent === ${JSON.stringify(label)}).click();`)
+    await sleep(500)
+  }
+  const button = async (label) => {
+    await act(`byText('button', ${JSON.stringify(label)}).click();`)
+    await sleep(400)
+  }
+  const edit = async (title) => {
+    await act(`[...fold(${JSON.stringify(title)}).querySelectorAll('button')].find((el) => el.textContent === 'Поправить').click();`)
+    await sleep(400)
+  }
+  /** В чьём блоке открыта форма с этим полем. */
+  const formIn = (title, name) => act(`return Boolean(fold(${JSON.stringify(title)})?.querySelector('[name="${name}"]'));`)
+  /** «Назад» с набранным: вопрос, «Остаться» — набранное цело, экран тот же. */
+  const holds = async (what, name, text) => {
+    const at = await hash()
+    await back()
+    const question = await asked()
+    await answer('Остаться')
+    const kept = await value(name)
+    check(`${what}: «Назад» спрашивает, «Остаться» — набранное на месте`, question === true && (await asked()) === false && kept === text && (await hash()) === at, `вопрос: ${question}, в поле: ${kept}`)
+  }
+  /** «Назад» без несохранённого: вопроса нет, экран — откуда пришёл. */
+  const leaves = async (what) => {
+    await back()
+    const question = await asked()
+    const at = await hash()
+    check(`${what}: «Назад» без вопроса, экран прежний`, question === false && at === '#/', `вопрос: ${question}, адрес: ${at}`)
+  }
+
+  // ── Приложение: новое — «Назад» и вкладка; правка — запись.
+  await tab('#/family')
+  await button('Добавить приложение')
+  await type('name', 'Черновик')
+  await holds('новое приложение', 'name', 'Черновик')
+  await tab('#/')
+  check('вкладка поверх набранного — вопрос', (await asked()) === true && (await hash()) === '#/family')
+  await answer('Уйти без сохранения')
+  check('«Уйти без сохранения» — ушёл', (await asked()) === false && (await hash()) === '#/', String(await hash()))
+  await tab('#/family')
+  check('ушёл без сохранения — приложения нет', !has(await screen(), 'Черновик') && (await value('name')) === null)
+  await edit('Грядка')
+  await type('name', 'Грядка в тени')
+  await holds('правка приложения', 'name', 'Грядка в тени')
+  await press('name', 'Сохранить')
+  check('правка приложения записалась', has(await screen(), '«Грядка в тени» поправлено'))
+  await leaves('приложение записано')
+  await tab('#/family')
+  await edit('Грядка в тени')
+  await type('name', 'Грядка')
+  await press('name', 'Сохранить')
+
+  // ── Соседняя форма закрывает эту: спрашивает только набранная.
+  await edit('Полка')
+  await edit('Грядка')
+  check('«Поправить» у соседа, форма чистая — сразу соседняя', (await asked()) === false && (await formIn('Грядка', 'name')) === true)
+  await type('name', 'Грядка в тени')
+  await edit('Полка')
+  check('«Поправить» у соседа, набрано — вопрос', (await asked()) === true)
+  await answer('Остаться')
+  check('«Поправить» у соседа: «Остаться» — та же форма', (await formIn('Грядка', 'name')) === true && (await value('name')) === 'Грядка в тени')
+  await button('Добавить приложение')
+  check('«Добавить приложение» поверх набранной правки — вопрос', (await asked()) === true)
+  await answer('Уйти без сохранения')
+  check('«Уйти без сохранения» — открыта новая, пустая', (await value('name')) === '' && (await formIn('Грядка', 'name')) === false)
+  await type('name', 'Черновик')
+  await press('name', 'Отмена')
+  check('«Отмена» — без вопроса', (await asked()) === false && (await value('name')) === null)
+
+  // ── Тап по заголовку блока с набранным.
+  await edit('Полка')
+  await type('name', 'Полка у окна')
+  await button('Полка')
+  check('заголовок блока с набранной правкой — вопрос', (await asked()) === true)
+  await answer('Остаться')
+  check('заголовок блока: «Остаться» — набранное на месте', (await value('name')) === 'Полка у окна')
+  await button('Полка')
+  await answer('Уйти без сохранения')
+  check('заголовок блока: «Уйти без сохранения» — форма прежняя, блок раскрыт', (await value('name')) === 'Полка' && (await formIn('Полка', 'name')) === true, String(await value('name')))
+
+  // ── Связка набрана, форма приложения чистая — соседнее приложение без вопроса.
+  await button('Новая связка')
+  await type('bundleName', 'Черновик связки')
+  await edit('Грядка')
+  check('набрана связка, форма приложения чистая — без вопроса', (await asked()) === false && (await formIn('Грядка', 'name')) === true && (await value('bundleName')) === 'Черновик связки')
+  await press('name', 'Отмена')
+  await button('Связки')
+  check('заголовок «Связок» с новой связкой — вопрос', (await asked()) === true)
+  await answer('Остаться')
+  check('заголовок «Связок»: «Остаться» — набранное на месте', (await value('bundleName')) === 'Черновик связки')
+  await edit('Рядом')
+  check('«Поправить» у связки поверх набранной новой — вопрос', (await asked()) === true)
+  await answer('Уйти без сохранения')
+  check('связка: «Уйти без сохранения» — открыта соседняя', (await value('bundleName')) === 'Рядом' && (await formIn('Рядом', 'bundleName')) === true, String(await value('bundleName')))
+
+  // ── Связка: флажок и запись.
+  await act(pick('Чтение'))
+  await sleep(200)
+  await holds('связка, флажок снят', 'bundleName', 'Рядом')
+  const box = `[...document.querySelectorAll('label.check')].find((el) => el.innerText.startsWith('Чтение')).querySelector('input').checked`
+  check('связка: «Остаться» — флажок по-прежнему снят', (await run(box)) === false)
+  await act(pick('Чтение'))
+  await sleep(200)
+  await leaves('связка, флажок снял и вернул')
+  await tab('#/family')
+  await edit('Рядом')
+  await type('bundleName', 'Рядом и вместе')
+  await holds('связка', 'bundleName', 'Рядом и вместе')
+  await press('bundleName', 'Сохранить')
+  check('связка записалась', has(await screen(), 'Связка «Рядом и вместе» поправлена'))
+  await leaves('связка записана')
+  await tab('#/family')
+  await edit('Рядом и вместе')
+  await type('bundleName', 'Рядом')
+  await press('bundleName', 'Сохранить')
+  await tab('#/')
+
+  // ── Свой вопрос для ИИ. Буфер — подставной: не дался — вопрос держится. Записи «Полки» — на время.
+  const files = shelf.files
+  shelf.files = { ...files, ...SHELF_RECORDS }
+  const clipboard = (works) => run(`navigator.clipboard.writeText = () => (${works} ? Promise.resolve() : Promise.reject(new Error('нельзя'))); true`)
+  const canCopy = `byText('button', 'Скопировать')?.disabled === false`
+  const copied = async () => {
+    for (let i = 0; i < 40 && (await act(`return ${canCopy};`)) !== true; i++) await sleep(250)
+    await button('Скопировать')
+  }
+  await go(askHref('year'))
+  await waitFor(`document.querySelector('.ask .chip')`)
+  await button('Свой вопрос')
+  await type('ai-question', 'Что я читал весной?')
+  await holds('свой вопрос для ИИ', 'ai-question', 'Что я читал весной?')
+  await clipboard(false)
+  await copied()
+  check('свой вопрос: буфер не дался — сказано', has(await screen(), 'Скопировать не вышло'))
+  await holds('свой вопрос, буфер не дался', 'ai-question', 'Что я читал весной?')
+  await clipboard(true)
+  await button('Итог года')
+  await copied()
+  check('готовый вопрос скопирован', has(await screen(), 'Скопировано'))
+  await button('Свой вопрос')
+  await holds('скопирован готовый вопрос, а свой набран', 'ai-question', 'Что я читал весной?')
+  await copied()
+  check('свой вопрос скопирован', has(await screen(), 'Скопировано'))
+  await leaves('свой вопрос скопирован')
+  await run(`delete navigator.clipboard.writeText`)
+  shelf.files = files
+
+  // ── Название: сравнивается с записанным. Раздел «Название» раскрыт раньше.
+  const settings = async () => {
+    await act(`document.querySelector('a.gear[href="#/settings"]').click();`)
+    await sleep(700)
+  }
+  await settings()
+  await type('title', 'Моя неделя')
+  await holds('название', 'title', 'Моя неделя')
+  await press('title', 'Сохранить')
+  check('название записалось', (await run('document.title')) === 'Моя неделя')
+  await leaves('название записано')
+  await settings()
+  await press('title', 'Как было')
+  await holds('«Как было» без «Сохранить»', 'title', DEFAULT_TITLE)
+  await type('title', '')
+  await press('title', 'Сохранить')
+  check('пустое название — имя по умолчанию', (await run('document.title')) === DEFAULT_TITLE)
+  await leaves('пустое название записано при своём')
+  await waitFor(`!document.querySelector('.refresh button').disabled`)
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
 /*
@@ -1924,6 +2121,8 @@ const PARTS = {
   line: [seedFamily, pastScenario, feedScenario, periodScenario, familyWeeksScenario],
   // Связки убирают «Пруд»: списку для бота и копии нужно убранное приложение.
   bundles: [seedWeeks, bundlesScenario, botListScenario, familyCopyScenario],
+  // Длинный и один: правит приложения, связку и название и сам возвращает их как были.
+  forms: [seedBundle, unsavedScenario],
   back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario],
 }
 
