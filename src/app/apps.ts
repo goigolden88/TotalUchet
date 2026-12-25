@@ -16,6 +16,15 @@ export function ordered<T extends Placed>(records: readonly T[]): T[] {
     .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ru'))
 }
 
+/**
+ * Записи экрана и та, чья форма открыта: её могли убрать в другом окне, а форма
+ * с набранным остаётся на своём месте (Р-60). Закрывает её сама форма.
+ */
+export function withOpened<T extends Placed & { id: string }>(records: readonly T[], opened: T | null): readonly T[] {
+  if (opened === null || records.some((record) => record.id === opened.id)) return records
+  return ordered([...records, opened])
+}
+
 /** Порядок новой записи — следом за последней живой. */
 export function nextOrder(records: readonly Placed[]): number {
   const live = records.filter((record) => !record.deleted)

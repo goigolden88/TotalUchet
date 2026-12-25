@@ -97,12 +97,17 @@ async function startServer() {
   return server
 }
 
-/** Адрес вкладки в протоколе отладки. Порт браузер выбирает сам и пишет в профиль. */
+/** Протокол отладки по HTTP: список вкладок, новая. Порт браузер выбирает сам и пишет в профиль. */
+function devtools(path, options) {
+  const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+  return fetch(`http://127.0.0.1:${port}/json/${path}`, options).then((r) => r.json())
+}
+
+/** Адрес вкладки в протоколе отладки. */
 async function pageSocket() {
   for (let i = 0; i < 120; i++) {
     try {
-      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
-      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
+      const tabs = await devtools('list')
       const page = tabs.find((tab) => tab.type === 'page')
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -125,12 +130,15 @@ function check(what, passed, seen = '') {
   checks.push({ what, passed, seen })
 }
 
-let socket
+/** Вкладка, с которой говорят шаги: `{ socket, waiting }`. Вторую на время ставит `neighbourTab`. */
+let current
 let seq = 0
-const waiting = new Map()
 
+/** Связь с вкладкой. Отвечает, когда открылась. */
 function connect(url) {
-  socket = new WebSocket(url)
+  const socket = new WebSocket(url)
+  const waiting = new Map()
+  const tab = { socket, waiting }
 
   socket.onmessage = (event) => {
     const message = JSON.parse(event.data)
@@ -142,7 +150,7 @@ function connect(url) {
     }
 
     if (message.method === 'Fetch.requestPaused') {
-      void answerGitHub(message.params)
+      void answerGitHub(message.params, tab)
       return
     }
 
@@ -157,17 +165,17 @@ function connect(url) {
   }
 
   return new Promise((done, fail) => {
-    socket.onopen = done
+    socket.onopen = () => done(tab)
     socket.onerror = fail
   })
 }
 
 /** Команда протокола. Ответ с ошибкой приходит без `result` — вернётся undefined. */
-function send(method, params = {}) {
+function send(method, params = {}, tab = current) {
   const id = ++seq
   return new Promise((done) => {
-    waiting.set(id, (message) => done(message.result))
-    socket.send(JSON.stringify({ id, method, params }))
+    tab.waiting.set(id, (message) => done(message.result))
+    tab.socket.send(JSON.stringify({ id, method, params }))
   })
 }
 
@@ -474,14 +482,14 @@ const CORS = [
   { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
 ]
 
-/** Ответ на перехваченный запрос к api.github.com — подставным GitHub. */
-async function answerGitHub({ requestId, request }) {
+/** Ответ на перехваченный запрос к api.github.com — подставным GitHub, той вкладке, что спросила. */
+async function answerGitHub({ requestId, request }, tab) {
   if (githubDown || (historyDown && isHistory(request.url))) {
-    await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
+    await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, tab)
     return
   }
   if (request.method === 'OPTIONS') {
-    await send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: CORS })
+    await send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: CORS }, tab)
     return
   }
   if (isHistory(request.url)) await historyHeld
@@ -492,7 +500,40 @@ async function answerGitHub({ requestId, request }) {
     responseCode: response.status,
     responseHeaders: [...CORS, ...[...response.headers].map(([name, value]) => ({ name, value }))],
     body,
+  }, tab)
+}
+
+/** Перехват запросов к GitHub — у каждой вкладки свой. */
+const catchGitHub = () => send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*' }] })
+
+/**
+ * Соседнее окно — вторая вкладка того же браузера, та же база. Отдаёт `there`:
+ * шаги внутри него идут в той вкладке, остальные — в этой, — и `close`.
+ */
+async function neighbourTab(hash, ready) {
+  const { id, webSocketDebuggerUrl } = await devtools('new?about:blank', { method: 'PUT' })
+  const second = await connect(webSocketDebuggerUrl)
+  const there = async (steps) => {
+    const here = current
+    current = second
+    try {
+      return await steps()
+    } finally {
+      current = here
+    }
+  }
+  await there(async () => {
+    await preparePage()
+    await catchGitHub()
+    await send('Page.navigate', { url: `${APP}${hash}` })
+    if (!(await waitFor(ready, 30_000))) throw new Error('соседнее окно не открылось')
   })
+  const close = async () => {
+    second.socket.close()
+    // Ответ — словами, а не JSON.
+    await devtools(`close/${id}`).catch(() => {})
+  }
+  return { there, close }
 }
 
 /** Добавить приложение в «Семье» формой. */
@@ -953,7 +994,7 @@ async function scenario() {
 async function familyScenario() {
   // ── Этап 1: срезы с подставного GitHub. Запросы к api.github.com
   // до сети не доходят — отвечает подставной.
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*' }] })
+  await catchGitHub()
 
   // «Семья»: три приложения — со срезом, без среза, с опечаткой в имени (Р-10).
   await go('/family')
@@ -2219,6 +2260,180 @@ async function keptScenario() {
   shelf.files = files
 }
 
+/**
+ * Два окна (Р-60, Я-68 ядра): «Сохранить» в приложении и связке пишет только
+ * изменённое поверх свежей записи; одно поле в двух окнах — осталось набранное,
+ * и об этом сказано; убранное рядом не воскресает и набранного не уносит.
+ * Соседнее окно — вторая вкладка: правка доходит сюда так же, как у человека.
+ */
+async function twoWindowsScenario() {
+  const SAID = 'Записано. Пока форма была открыта'
+  const LOST = 'эту запись удалили'
+  const { there, close } = await neighbourTab('#/family', `document.body.innerText.includes('Новая связка')`)
+
+  const inBlock = async (title, label) => {
+    await act(`[...fold(${JSON.stringify(title)}).querySelectorAll('button')].find((el) => el.textContent === ${JSON.stringify(label)}).click();`)
+    await sleep(400)
+  }
+  const type = async (name, text) => {
+    await act(`set(document.querySelector('[name="${name}"]'), ${JSON.stringify(text)});`)
+    await sleep(200)
+  }
+  const value = (name) => run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+  const press = async (label) => {
+    await act(`[...document.querySelectorAll('form.form button')].find((el) => el.textContent === ${JSON.stringify(label)}).click();`)
+    await sleep(500)
+  }
+  const flip = async (label) => {
+    await act(pick(label))
+    await sleep(200)
+  }
+  /** Что говорит форма: ответ на «Сохранить» и отказ проверки. */
+  const said = async () => String(await act(`return [...document.querySelectorAll('form.form [role=alert], form.form ul.error')].map((el) => el.innerText).join(' ');`)).replace(/\s+/g, ' ')
+  const hasBlock = (title) => act(`return Boolean(fold(${JSON.stringify(title)}));`)
+  const record = (store, id) => inStore(store, `store.get(${JSON.stringify(id)})`)
+  const live = async (store) => (await inStore(store, 'store.getAll()')).filter((each) => !each.deleted).length
+  /** Правка в соседнем окне: поля и флажки — и «Сохранить»; сюда она приходит сама. */
+  const editThere = async (title, fields, flips = []) => {
+    await there(async () => {
+      await inBlock(title, 'Поправить')
+      for (const [name, text] of Object.entries(fields)) await type(name, text)
+      for (const label of flips) await flip(label)
+      await press('Сохранить')
+    })
+    await sleep(300)
+  }
+  const dropThere = async (title) => {
+    await there(async () => {
+      await run('window.confirm = () => true')
+      await inBlock(title, 'Убрать')
+    })
+    await sleep(500)
+  }
+
+  await go('/family')
+  await waitFor(`document.body.innerText.includes('Новая связка')`)
+
+  // ── Приложение: разные поля — целы оба; без правки — запись та же.
+  await inBlock('Полка', 'Поправить')
+  await type('name', 'Полка у окна')
+  await editThere('Полка', { site: 'https://example.org/moved/' })
+  await press('Сохранить')
+  let app = await record('apps', SHELF_ID)
+  check('приложение в двух окнах: там сайт, здесь имя — в базе оба', app.name === 'Полка у окна' && app.site === 'https://example.org/moved/', `${app.name}, ${app.site}`)
+  check('приложение записано без помех — форма закрылась', has(await screen(), '«Полка у окна» поправлено') && (await value('name')) === null)
+
+  await inBlock('Полка у окна', 'Поправить')
+  await editThere('Полка у окна', { order: '1,5' })
+  const before = await record('apps', SHELF_ID)
+  await press('Сохранить')
+  app = await record('apps', SHELF_ID)
+  check('«Сохранить» без правки — чужой порядок цел, время прежнее', app.order === 1.5 && app.updatedAt === before.updatedAt, `${app.order}, ${app.updatedAt}`)
+
+  // ── Одно поле: осталось набранное, сказано; возврат к прежнему — тоже правка.
+  await inBlock('Полка у окна', 'Поправить')
+  await editThere('Полка у окна', { name: 'Полка там', site: 'https://example.org/again/' })
+  await type('name', 'Полка здесь')
+  await press('Сохранить')
+  app = await record('apps', SHELF_ID)
+  const over = await said()
+  check('одно поле в двух окнах: осталось набранное здесь, форма говорит какое', app.name === 'Полка здесь' && over.includes(SAID) && over.includes('изменили и это: имя.'), over)
+  await type('name', 'Полка у окна')
+  await press('Сохранить')
+  app = await record('apps', SHELF_ID)
+  check('после ответа вернул прежнее имя — записалось, чужой сайт цел', app.name === 'Полка у окна' && app.site === 'https://example.org/again/' && (await value('name')) === null, `${app.name}, ${app.site}`)
+
+  // ── Убрали там: набрано — форма на месте и спрашивает; не набрано — закрылась.
+  const BED_ID = seedId(2)
+  const apps = await live('apps')
+  await inBlock('Грядка', 'Поправить')
+  await type('name', 'Грядка в тени')
+  await dropThere('Грядка')
+  check('приложение убрали там, здесь набрано — форма на месте', (await hasBlock('Грядка')) === true && (await value('name')) === 'Грядка в тени')
+  await press('Сохранить')
+  check('«Сохранить» убранное: форма спрашивает, в базе оно убрано', (await said()).includes(LOST) && (await value('name')) === 'Грядка в тени' && (await record('apps', BED_ID)).deleted === true, await said())
+  await press('Вернуть с моей правкой')
+  app = await record('apps', BED_ID)
+  check('«Вернуть с моей правкой» — та же запись, второй нет', !app.deleted && app.name === 'Грядка в тени' && (await live('apps')) === apps && (await hasBlock('Грядка в тени')) === true, `${app.name}, живых ${await live('apps')}`)
+
+  await inBlock('Грядка в тени', 'Поправить')
+  await type('name', 'Грядка')
+  await dropThere('Грядка в тени')
+  await press('Сохранить')
+  await press('Оставить удалённой')
+  check('«Оставить удалённой» — формы и блока нет, запись убрана', (await value('name')) === null && (await hasBlock('Грядка в тени')) === false && (await record('apps', BED_ID)).deleted === true)
+
+  await inBlock('Опечатка в имени', 'Поправить')
+  await dropThere('Опечатка в имени')
+  check('приложение убрали там, здесь не набрано — форма закрылась', (await value('name')) === null && (await hasBlock('Опечатка в имени')) === false)
+
+  // ── Связка: там имя, здесь строка; потом строки в обоих.
+  const BUNDLE_ID = seedId(7)
+  const keys = (bundle) => bundle.rows.map((each) => each.key).join(' ')
+  await inBlock('Рядом', 'Поправить')
+  await flip('Чтение')
+  await editThere('Рядом', { bundleName: 'Рядом и вместе' })
+  await press('Сохранить')
+  let bundle = await record('bundles', BUNDLE_ID)
+  check('связка в двух окнах: там имя, здесь строка — в базе оба', bundle.name === 'Рядом и вместе' && keys(bundle) === 'pond.visits pond.fish', `${bundle.name}: ${keys(bundle)}`)
+
+  await inBlock('Рядом и вместе', 'Поправить')
+  await editThere('Рядом и вместе', { bundleOrder: '4' }, ['Чтение'])
+  await type('bundleName', 'Рядом')
+  await press('Сохранить')
+  bundle = await record('bundles', BUNDLE_ID)
+  check('связка: там строка и порядок, здесь имя — целы все три', bundle.name === 'Рядом' && bundle.order === 4 && keys(bundle) === 'pond.visits pond.fish reading', `${bundle.name}, ${bundle.order}: ${keys(bundle)}`)
+
+  await inBlock('Рядом', 'Поправить')
+  await flip('Чтение')
+  await editThere('Рядом', {}, ['pond.fish'])
+  await press('Сохранить')
+  bundle = await record('bundles', BUNDLE_ID)
+  check('строки связки в двух окнах — остался выбор отсюда, сказано', keys(bundle) === 'pond.visits pond.fish' && (await said()).includes('изменили и это: строки.'), `${keys(bundle)}: ${await said()}`)
+  await act(`byText('button', 'Новая связка').click();`)
+  await sleep(400)
+  check('ответ на экране, а набранное записано — соседняя форма без вопроса', (await run(`Boolean(document.querySelector('dialog.leave[open]'))`)) === false && (await value('bundleName')) === '')
+  await press('Отмена')
+
+  // ── Строку заняла связка из соседнего окна — отказ проверки.
+  await inBlock('Рядом', 'Поправить')
+  await flip('Чтение')
+  await there(async () => {
+    await act(`byText('button', 'Новая связка').click();`)
+    await sleep(300)
+    await type('bundleName', 'Соседняя')
+    await flip('Чтение')
+    await press('Сохранить')
+  })
+  await press('Сохранить')
+  check('строку тем временем заняли — отказ, запись прежняя', (await said()).includes('Строка уже в связке «Соседняя»') && keys(await record('bundles', BUNDLE_ID)) === 'pond.visits pond.fish', await said())
+  await press('Отмена')
+
+  // ── Связку убрали там: и та, к которой пришли ссылкой, остаётся с набранным.
+  await go(`/family?bundle=${BUNDLE_ID}`)
+  await waitFor(`document.querySelector('[name=bundleName]')`)
+  await type('bundleName', 'Рядом у воды')
+  await dropThere('Рядом')
+  check('связку убрали там, здесь набрано — форма на месте', (await value('bundleName')) === 'Рядом у воды')
+  await press('Сохранить')
+  check('«Сохранить» убранную связку: форма спрашивает, в базе она убрана', (await said()).includes(LOST) && (await record('bundles', BUNDLE_ID)).deleted === true, await said())
+  await press('Вернуть с моей правкой')
+  bundle = await record('bundles', BUNDLE_ID)
+  check('связка вернулась с правкой, строки целы', !bundle.deleted && bundle.name === 'Рядом у воды' && keys(bundle) === 'pond.visits pond.fish', `${bundle.name}: ${keys(bundle)}`)
+  await inBlock('Рядом у воды', 'Поправить')
+  await dropThere('Рядом у воды')
+  check('связку убрали там, здесь не набрано — форма закрылась', (await value('bundleName')) === null && (await hasBlock('Рядом у воды')) === false)
+
+  // ── Последнее приложение убрали там: набранное в связке остаётся.
+  await inBlock('Соседняя', 'Поправить')
+  await type('bundleName', 'Соседняя полка')
+  await dropThere('Полка у окна')
+  check('приложений не осталось, в связке набрано — форма на месте', (await live('apps')) === 0 && (await value('bundleName')) === 'Соседняя полка', `живых ${await live('apps')}`)
+  await press('Сохранить')
+  check('и записывается', (await inStore('bundles', 'store.getAll()')).some((each) => !each.deleted && each.name === 'Соседняя полка'))
+  await close()
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
 /*
@@ -2278,7 +2493,7 @@ async function openEmpty() {
  */
 async function seed({ weeks = false, bundled = false } = {}) {
   await openEmpty()
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*' }] })
+  await catchGitHub()
 
   const at = new Date().toISOString()
   const app = (order, name, dataRepo, site, more) => ({ id: seedId(order), updatedAt: at, name, dataRepo, site: `https://example.org/${site}/`, order, ...more })
@@ -2339,7 +2554,8 @@ const PARTS = {
   // Связки убирают «Пруд»: списку для бота и копии нужно убранное приложение.
   bundles: [seedWeeks, bundlesScenario, botListScenario, familyCopyScenario],
   // `unsavedScenario` правит приложения, связку и название и сам возвращает их как были.
-  forms: [seedBundle, unsavedScenario, keptScenario],
+  // `twoWindowsScenario` убирает приложения одно за другим — последним.
+  forms: [seedBundle, unsavedScenario, keptScenario, twoWindowsScenario],
   back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario],
 }
 
@@ -2370,12 +2586,12 @@ try {
     { stdio: 'ignore' },
   )
 
-  await connect(await pageSocket())
+  current = await connect(await pageSocket())
   await runSteps(steps, checks)
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
-  socket?.close()
+  current?.socket.close()
   browser?.kill()
   await server?.close()
 }

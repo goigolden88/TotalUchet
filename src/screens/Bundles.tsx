@@ -1,11 +1,14 @@
-import { useRef, useState, type RefObject } from 'react'
-import { nextOrder } from '../app/apps.ts'
-import { checkBundle, rowId, takenRows } from '../app/bundles.ts'
+import { useEffect, useState, type RefObject } from 'react'
+import { nextOrder, withOpened } from '../app/apps.ts'
+import { checkBundle, keepOrder, rowId, takenRows } from '../app/bundles.ts'
 import { db } from '../app/core.ts'
 import type { App, Bundle } from '../app/model.ts'
 import type { AppState } from '../reading/refresh.ts'
 import { nowIso } from '../shared/core/dates.ts'
+import type { Edited } from '../shared/core/edited.ts'
 import { ulid } from '../shared/core/id.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
@@ -30,14 +33,26 @@ export function BundlesSection({
   apps,
   states,
   archive,
-}: Shared & { bundles: readonly Bundle[]; target: string | null; onTargetDone: () => void }) {
-  // null — формы нет; 'new' — новая связка; иначе — id правки.
-  const [editing, setEditing] = useState<string | null>(null)
+  typed,
+}: Shared & {
+  bundles: readonly Bundle[]
+  target: string | null
+  onTargetDone: () => void
+  /** Набрано ли в открытой форме связки: соседняя её закроет (Р-57). */
+  typed: RefObject<boolean>
+}) {
+  // null — формы нет; 'new' — новая связка; иначе — правка этой.
+  const [editing, setEditing] = useState<Bundle | 'new' | null>(null)
+  /** Связка, к которой пришли ссылкой: убранная в другом окне остаётся с формой (Р-60). */
+  const [arrived, setArrived] = useState<Bundle | null>(null)
   const [note, setNote] = useState('')
   /** Связка, которую убрать не вышло, — и почему. */
   const [failed, setFailed] = useState<{ id: string; text: string } | null>(null)
   const { busy, once } = useOnce()
-  const current = editing ?? (target && bundles.some((bundle) => bundle.id === target) ? target : null)
+  const found = bundles.find((bundle) => bundle.id === target)
+  if (found && found.id !== arrived?.id) setArrived(found)
+  const current = editing ?? (arrived?.id === target ? arrived : null)
+  const opened = current === 'new' ? null : current
 
   async function drop(bundle: Bundle) {
     if (!window.confirm(`Убрать связку «${bundle.name}»? Строки останутся у своих приложений.`)) return
@@ -52,10 +67,7 @@ export function BundlesSection({
     }
   }
 
-  /** Набрано ли в открытой форме связки: соседняя её закроет (Р-57). */
-  const typed = useRef(false)
-
-  function start(target: string) {
+  function start(target: Bundle | 'new') {
     replaceForm(typed, () => {
       setEditing(target)
       setNote('')
@@ -78,8 +90,8 @@ export function BundlesSection({
         приложение, со своим основанием и датой.
       </p>
 
-      {bundles.map((bundle) => {
-        const open = current === bundle.id
+      {withOpened(bundles, opened).map((bundle) => {
+        const open = opened?.id === bundle.id
         return (
           <Fold
             key={bundle.id}
@@ -90,12 +102,12 @@ export function BundlesSection({
             sub
           >
             {open ? (
-              <BundleForm bundle={bundle} bundles={bundles} apps={apps} states={states} archive={archive} typed={typed} onDone={done} />
+              <BundleForm bundle={bundle} gone={!bundles.includes(bundle)} bundles={bundles} apps={apps} states={states} archive={archive} typed={typed} onDone={done} />
             ) : (
               <div className="family__app">
                 <BundleRows bundle={bundle} apps={apps} states={states} archive={archive} />
                 <div className="row row--wrap">
-                  <button type="button" className="btn" onClick={() => start(bundle.id)}>
+                  <button type="button" className="btn" onClick={() => start(bundle)}>
                     Поправить
                   </button>
                   <button type="button" className="btn btn--danger" disabled={busy} onClick={() => void drop(bundle)}>
@@ -110,7 +122,7 @@ export function BundlesSection({
       })}
 
       {current === 'new' ? (
-        <BundleForm key="new" bundle={null} bundles={bundles} apps={apps} states={states} archive={archive} typed={typed} onDone={done} />
+        <BundleForm key="new" bundle={null} gone={false} bundles={bundles} apps={apps} states={states} archive={archive} typed={typed} onDone={done} />
       ) : (
         <div className="row">
           <button type="button" className="btn btn--primary" onClick={() => start('new')}>
@@ -148,8 +160,13 @@ function BundleRows({ bundle, apps, states, archive }: Shared & { bundle: Bundle
 const MISSING = 'нет в последнем срезе'
 const REMOVED = 'приложение убрано'
 
+/** Как поля формы назвать в ответе на «Сохранить» (Я-68 ядра). */
+const BUNDLE_FIELDS: FieldNames<Bundle> = { name: 'имя', order: 'порядок', rows: 'строки' }
+
+/** Правка — поверх свежей записи, как у формы приложения (Р-60); список строк — одно поле, целиком. */
 function BundleForm({
   bundle,
+  gone,
   bundles,
   apps,
   states,
@@ -158,10 +175,12 @@ function BundleForm({
   onDone,
 }: Shared & {
   bundle: Bundle | null
+  gone: boolean
   bundles: readonly Bundle[]
   typed: RefObject<boolean>
   onDone: (note: string) => void
 }) {
+  const [opened, setOpened] = useState(bundle)
   const [name, setName] = useState(bundle?.name ?? '')
   const [order, setOrder] = useState(String(bundle?.order ?? nextOrder(bundles)))
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set((bundle?.rows ?? []).map(rowId)))
@@ -172,11 +191,18 @@ function BundleForm({
 
   // Строки — списком по порядку: флажок сняли и вернули — это не правка (Р-57).
   const draft = { name, order, rows: [...chosen].sort() }
-  const [begin] = useState(draft)
-  useUnsavedForm(differs(begin, draft), typed)
+  const [start, setStart] = useState(draft)
+  const dirty = differs(start, draft)
+  useUnsavedForm(dirty, typed)
+  const [result, setResult] = useState<Edited<Bundle> | null>(null)
+
+  // Только в миг, когда связку убрали: стёртое позже само форму не закроет.
+  useEffect(() => {
+    if (gone && !dirty && result?.kind !== 'gone') onDone('')
+  }, [gone])
 
   const taken = takenRows(bundles, bundle?.id ?? null)
-  const form = formOptions([...(bundle?.rows ?? []), ...kept], apps, states, archive, taken)
+  const form = formOptions(kept, apps, states, archive, taken)
   const all: RowOption[] = [...form.apps.flatMap((group) => group.options), ...form.removed]
 
   function toggle({ row, label }: RowOption) {
@@ -189,18 +215,42 @@ function BundleForm({
     setProblems([])
   }
 
-  async function save() {
-    const rows = all.filter((option) => chosen.has(rowId(option.row))).map((option) => option.row)
-    const checked = checkBundle({ name, order, rows }, taken)
-    if (!checked.ok) {
-      setProblems(checked.problems)
-      return
-    }
-    setProblems([])
+  /** Поля записи из черновика — набранного или нетронутого. */
+  function build(from: typeof draft, taken: ReadonlyMap<string, string>) {
+    const picked = all.filter((option) => from.rows.includes(rowId(option.row))).map((option) => option.row)
+    return checkBundle({ ...from, rows: opened ? keepOrder(opened.rows, picked) : picked }, taken)
+  }
+
+  async function save(revive = false) {
+    setResult(null)
     try {
       await once(async () => {
-        await db.put('bundles', bundle ? { ...bundle, ...checked.fields } : { id: ulid(), updatedAt: nowIso(), ...checked.fields })
-        onDone(bundle ? `Связка «${checked.fields.name}» поправлена` : `Связка «${checked.fields.name}» заведена`)
+        // Кем строка занята — по базе: связку могли поправить в другом окне только что.
+        const checked = build(draft, takenRows(await db.getAll('bundles'), opened?.id ?? null))
+        if (!checked.ok) {
+          setProblems(checked.problems)
+          return
+        }
+        setProblems([])
+        if (!opened) {
+          await db.put('bundles', { id: ulid(), updatedAt: nowIso(), ...checked.fields })
+          onDone(`Связка «${checked.fields.name}» заведена`)
+          return
+        }
+        const clean = build(start, new Map())
+        const saved = await db.putEdited('bundles', opened, { ...opened, ...checked.fields }, {
+          untouched: clean.ok ? { ...opened, ...clean.fields } : undefined,
+          revive,
+        })
+        if (saved.kind === 'saved') {
+          onDone(`Связка «${saved.record.name}» поправлена`)
+          return
+        }
+        if (saved.kind === 'over') {
+          setOpened(saved.opened)
+          setStart(draft)
+        }
+        setResult(saved)
       })
     } catch (failure) {
       setProblems([notSaved(failure)])
@@ -262,6 +312,12 @@ function BundleForm({
           ))}
         </ul>
       )}
+      <EditedNote
+        result={result}
+        names={BUNDLE_FIELDS}
+        onRevive={() => void save(true)}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone(''))}
+      />
       <div className="form__actions">
         <button type="button" className="btn" onClick={() => onDone('')}>
           Отмена

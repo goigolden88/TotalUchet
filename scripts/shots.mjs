@@ -370,12 +370,33 @@ const setBundle = (isPut) => `new Promise((resolve, reject) => {
   };
 })`
 
-/** «Сохранить» в форме связки, когда база не пишет: место кончилось. */
+/** «Сохранить» в форме связки, когда база не пишет: место кончилось. Имя поправлено: без правки писать нечего (Р-60). */
 const SAVE_REFUSED = `
+  set(document.querySelector('input[name=bundleName]'), 'Прогулки у воды и льда');
   const put = IDBObjectStore.prototype.put;
-  IDBObjectStore.prototype.put = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); };
-  document.querySelector('form.form button[type=submit]').click();
-  setTimeout(() => { IDBObjectStore.prototype.put = put; }, 300);
+  setTimeout(() => {
+    IDBObjectStore.prototype.put = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); };
+    document.querySelector('form.form button[type=submit]').click();
+  }, 100);
+  setTimeout(() => { IDBObjectStore.prototype.put = put; }, 400);
+`
+
+/** «Пруд» в «Семье»: набран порядок `order`, запись тем временем изменили — `change`, — и «Сохранить» (Р-60). */
+const savePond = (order, change) => `
+  const press = (label) => [...byText('button', 'Пруд').closest('section').querySelectorAll('button')].find((el) => el.textContent === label).click();
+  press('Поправить');
+  setTimeout(() => {
+    set(document.querySelector('input[name=order]'), ${JSON.stringify(order)});
+    const open = indexedDB.open(${JSON.stringify(config.dbName)});
+    open.onsuccess = () => {
+      const tx = open.result.transaction('apps', 'readwrite');
+      const apps = tx.objectStore('apps');
+      apps.getAll().onsuccess = (event) => {
+        apps.put({ ...event.target.result.find((each) => each.name === 'Пруд'), ...${JSON.stringify(change)} });
+      };
+      tx.oncomplete = () => { open.result.close(); press('Сохранить'); };
+    };
+  }, 200);
 `
 
 /** «Настройки»: виден один раздел «Телеграм-бот», раскрыт, выбрана суббота. */
@@ -452,6 +473,25 @@ const SCREENS = [
   // После перерыва (Я-59): обновления — одной строкой, «Линия» под ней. За собой убирает «Понятно».
   { name: 'updates', hash: '/', apps: true, ready: LINE_READY, then: UNREAD_CHANGES, opened: `${says('Обновлений:')} && ${LINE_READY}`, after: `byText('button', 'Понятно').click();` },
   { name: 'family', hash: '/family', apps: true, ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}` },
+  // Ответ формы на «Сохранить» (Р-60): приложение убрали в другом окне; то же поле поправили и там. Место «Пруда» — прежнее, второе.
+  {
+    name: 'family-gone',
+    hash: '/family',
+    apps: true,
+    ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}`,
+    then: savePond('3', { deleted: true }),
+    opened: `byText('button', 'Вернуть с моей правкой')`,
+    after: `byText('button', 'Вернуть с моей правкой').click();`,
+  },
+  {
+    name: 'family-over',
+    hash: '/family',
+    apps: true,
+    ready: `document.querySelectorAll('.family__app').length >= 2 && ${BOTH_READ}`,
+    then: savePond('4', { order: 5 }),
+    opened: says('Осталось ваше'),
+    after: `byText('button', 'Понятно').click();`,
+  },
   {
     name: 'family-add',
     hash: '/family',
@@ -900,6 +940,9 @@ async function addData() {
   await act(`document.querySelector('.check input').click();`)
   await waitFor(token)
   await act(`set(${token}, ${JSON.stringify(TOKEN)});`)
+  await sleep(300)
+  // Токен записывается, когда уходят с поля (Я-67 ядра).
+  await act(`${token}.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`)
   await sleep(500)
   await act(`byText('button', 'Синхронизация').click();`)
   await sleep(300)
