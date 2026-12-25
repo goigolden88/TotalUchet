@@ -68,6 +68,22 @@ describe('чтение среза — доступ, потом файл (Р-05)'
     expect(await read(fakeGitHub({}, { offline: true }))).toEqual({ kind: 'failed', failure: 'offline', text: 'нет связи' })
   })
 
+  it('ответ оборвался на полпути — тоже «нет связи»', async () => {
+    const github = fakeGitHub({ [REPO]: { files: FILES } })
+    const cut: typeof globalThis.fetch = async (input, init) =>
+      String(input).includes('/git/blobs/') ? new Response('{"content":"') : github.fetch(input, init)
+    expect(await readSummary({ dataRepo: REPO, token: TOKEN, lastSha: null, fetch: cut })).toEqual({
+      kind: 'failed',
+      failure: 'offline',
+      text: 'нет связи',
+    })
+  })
+
+  it('429 — лимит, а не непонятный отказ', async () => {
+    const result = await read(fakeGitHub({ [REPO]: { status: 429 } }))
+    expect(result.kind === 'failed' && result.failure).toBe('limit')
+  })
+
   it('кривой срез — словами ядра', async () => {
     const broken = JSON.stringify({ ...SUMMARY, periods: [] })
     const result = await read(fakeGitHub({ [REPO]: { files: { [FILE.path]: broken } } }))

@@ -116,7 +116,9 @@ export function explain(error: unknown, dataRepo: string, offline: boolean, onIn
     return failed('other', dataRepo, error instanceof Error ? error.message : 'неизвестная ошибка')
   }
   if (error.status === 401) return failed('badToken', dataRepo)
-  if (error.status === 403) return failed(error.badToken ? 'noRights' : 'limit', dataRepo)
+  // Ответ оборвался на полпути: запрос прошёл, `guard` обрыва не видел (Я-66).
+  if (error.temporary && error.status === 0) return failed('offline', dataRepo)
+  if (error.status === 403 || error.status === 429) return failed(error.badToken ? 'noRights' : 'limit', dataRepo)
   if (error.status === 404 && onInfo) return failed('noAccess', dataRepo)
   if (error.status === 404) return failed('other', dataRepo, 'GitHub не нашёл файл, который сам назвал в дереве')
   return failed('other', dataRepo, error.message)
