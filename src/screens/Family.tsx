@@ -1,13 +1,16 @@
-import { useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { checkApp, nextOrder, type AppInput } from '../app/apps.ts'
+import { checkApp, nextOrder, withOpened, type AppInput } from '../app/apps.ts'
 import { config } from '../app/config.ts'
 import { db } from '../app/core.ts'
 import type { App } from '../app/model.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { repoStatus, repoStatusText } from '../reading/repos.ts'
 import { nowIso } from '../shared/core/dates.ts'
+import type { Edited } from '../shared/core/edited.ts'
 import { ulid } from '../shared/core/id.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
@@ -52,6 +55,11 @@ export function Family() {
   const { busy, once } = useOnce()
   /** Набрано ли в открытой форме приложения: соседняя её закроет (Р-57). */
   const typed = useRef(false)
+  /** То же — в форме связки: с набранным «Связки» не уходят и вслед за последним приложением (Р-60). */
+  const bundleTyped = useRef(false)
+  /** Чья форма открыта. Убрали в другом окне — блок остаётся, пока форма не закроется (Р-60). */
+  const opened = editing === 'new' ? null : editing
+  const shown = apps && withOpened(apps, opened)
 
   async function drop(app: App) {
     if (!window.confirm(`Убрать «${app.name}» из семьи? Увиденные срезы останутся в архиве.`)) return
@@ -72,9 +80,9 @@ export function Family() {
 
       {token === null && apps && apps.length > 0 && <NoToken />}
 
-      {apps?.map((app) => {
+      {shown?.map((app) => {
         // Правка — на месте, в блоке приложения: форма внизу списка уехала бы с экрана.
-        const open = editing !== null && editing !== 'new' && editing.id === app.id
+        const open = opened?.id === app.id
         return (
           <Fold
             key={app.id}
@@ -84,7 +92,7 @@ export function Family() {
             reveal={open}
           >
             {open ? (
-              <AppForm app={app} order={app.order} typed={typed} onDone={done} />
+              <AppForm app={app} gone={!apps?.includes(app)} order={app.order} typed={typed} onDone={done} />
             ) : (
               <div className="family__app">
                 <AppLine state={states.get(app.id)} />
@@ -118,7 +126,7 @@ export function Family() {
         )}
 
         {editing === 'new' ? (
-          <AppForm key="new" app={null} order={nextOrder(apps ?? [])} typed={typed} onDone={done} />
+          <AppForm key="new" app={null} gone={false} order={nextOrder(apps ?? [])} typed={typed} onDone={done} />
         ) : (
           apps && (
             <div className="row">
@@ -132,9 +140,10 @@ export function Family() {
         {note && <p className="muted">{note}</p>}
       </section>
 
-      {apps && apps.length > 0 && bundles && (
+      {apps && (apps.length > 0 || bundleTyped.current) && bundles && (
         <BundlesSection
           bundles={bundles}
+          typed={bundleTyped}
           target={params.get('bundle')}
           onTargetDone={() => setParams({}, { replace: true })}
           apps={apps}
@@ -250,26 +259,44 @@ function Install({ apps }: { apps: readonly App[] }) {
   )
 }
 
+/** Как поля формы назвать в ответе на «Сохранить» (Я-68 ядра). */
+const APP_FIELDS: FieldNames<App> = { name: 'имя', dataRepo: 'репозиторий данных', site: 'сайт', order: 'порядок' }
+
+/**
+ * Правка пишет поверх свежей записи только изменённое (Р-60): `opened` — запись
+ * на минуту открытия, а не живой `app`. `gone` — её убрали, пока форма открыта:
+ * не набрано ничего — форма закрывается, набрано — спросит на «Сохранить».
+ */
 function AppForm({
   app,
+  gone,
   order,
   typed,
   onDone,
 }: {
   app: App | null
+  gone: boolean
   order: number
   typed: RefObject<boolean>
   onDone: (note: string) => void
 }) {
+  const [opened, setOpened] = useState(app)
   const [input, setInput] = useState<AppInput>(
     app
       ? { name: app.name, dataRepo: app.dataRepo, site: app.site, order: String(app.order) }
       : { name: '', dataRepo: '', site: '', order: String(order) },
   )
   const [problems, setProblems] = useState<string[]>([])
+  const [result, setResult] = useState<Edited<App> | null>(null)
   const { busy, once } = useOnce()
-  const [begin] = useState(input)
-  useUnsavedForm(differs(begin, input), typed)
+  const [start, setStart] = useState(input)
+  const dirty = differs(start, input)
+  useUnsavedForm(dirty, typed)
+
+  // Только в миг, когда запись убрали: стёртое позже само форму не закроет.
+  useEffect(() => {
+    if (gone && !dirty && result?.kind !== 'gone') onDone('')
+  }, [gone])
 
   function field(key: keyof AppInput) {
     return {
@@ -282,7 +309,8 @@ function AppForm({
     }
   }
 
-  async function save() {
+  async function save(revive = false) {
+    setResult(null)
     const checked = checkApp(input)
     if (!checked.ok) {
       setProblems(checked.problems)
@@ -291,8 +319,25 @@ function AppForm({
     setProblems([])
     try {
       await once(async () => {
-        await db.put('apps', app ? { ...app, ...checked.fields } : { id: ulid(), updatedAt: nowIso(), ...checked.fields })
-        onDone(app ? `«${checked.fields.name}» поправлено` : `«${checked.fields.name}» добавлено`)
+        if (!opened) {
+          await db.put('apps', { id: ulid(), updatedAt: nowIso(), ...checked.fields })
+          onDone(`«${checked.fields.name}» добавлено`)
+          return
+        }
+        const clean = checkApp(start)
+        const saved = await db.putEdited('apps', opened, { ...opened, ...checked.fields }, {
+          untouched: clean.ok ? { ...opened, ...clean.fields } : undefined,
+          revive,
+        })
+        if (saved.kind === 'saved') {
+          onDone(`«${saved.record.name}» поправлено`)
+          return
+        }
+        if (saved.kind === 'over') {
+          setOpened(saved.opened)
+          setStart(input)
+        }
+        setResult(saved)
       })
     } catch (failure) {
       setProblems([notSaved(failure)])
@@ -330,6 +375,12 @@ function AppForm({
           ))}
         </ul>
       )}
+      <EditedNote
+        result={result}
+        names={APP_FIELDS}
+        onRevive={() => void save(true)}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone(''))}
+      />
       <div className="form__actions">
         <button type="button" className="btn" onClick={() => onDone('')}>
           Отмена

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { nextOrder, ordered } from './apps.ts'
-import { checkBundle, rowId, takenRows } from './bundles.ts'
-import type { Bundle } from './model.ts'
+import { checkBundle, keepOrder, rowId, takenRows } from './bundles.ts'
+import type { Bundle, BundleRow } from './model.ts'
 
 /** Связки выдуманных приложений (Р-01). */
 
@@ -52,5 +52,23 @@ describe('связки — записи человека (Р-17)', () => {
       new Map(),
     )
     expect(twice.ok && twice.fields.rows).toEqual([{ app: 'shelf', key: 'pages' }])
+  })
+
+  it('нетронутая форма отдаёт те же поля: порядок строк из среза — не правка (Р-60)', () => {
+    const { name, order, rows } = BEDS
+    const inSlice = [...rows].reverse()
+    expect(checkBundle({ name, order: String(order), rows: keepOrder(rows, inSlice) }, new Map())).toEqual({
+      ok: true,
+      fields: { name, order, rows },
+    })
+  })
+
+  it('выбранные строки: прежние — в прежнем порядке, новые — одинаково, как их ни отмечай (Р-60)', () => {
+    const [water, reading] = BEDS.rows as [BundleRow, BundleRow]
+    const b: BundleRow = { app: 'shelf', key: 'b' }
+    const c: BundleRow = { app: 'shelf', key: 'c' }
+    expect(keepOrder([water, reading], [c, reading, b])).toEqual([reading, b, c])
+    expect(keepOrder([water, reading], [b, c, reading])).toEqual([reading, b, c])
+    expect(keepOrder([water, reading], [])).toEqual([])
   })
 })

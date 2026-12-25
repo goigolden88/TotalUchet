@@ -24,6 +24,18 @@ export function takenRows(bundles: readonly Bundle[], self: string | null): Map<
   return taken
 }
 
+/**
+ * Выбранные строки для записи поверх `before`: прежние — в прежнем порядке,
+ * новые следом, всегда одинаково. Порядок строк человек не выбирает, и сам он
+ * за правку сойти не должен (Р-60).
+ */
+export function keepOrder(before: readonly BundleRow[], picked: readonly BundleRow[]): BundleRow[] {
+  const left = new Map(picked.map((row) => [rowId(row), row]))
+  const kept = before.filter((row) => left.delete(rowId(row)))
+  const added = [...left.keys()].sort().flatMap((id) => left.get(id) ?? [])
+  return [...kept, ...added]
+}
+
 /** Что человек выбрал в форме связки. */
 export type BundleInput = { name: string; order: string; rows: readonly BundleRow[] }
 
