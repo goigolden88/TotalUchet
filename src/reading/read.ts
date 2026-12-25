@@ -12,10 +12,12 @@
  * по коду ответа.
  *
  * Читается только `SUMMARY_PATH` ядра (Я-11, Я-16) и, по просьбе, поле
- * `app` из `META_PATH` — `dbName` приложения (Я-24, Р-34). Токен приходит
- * параметром и никуда, кроме заголовка запроса, не попадает.
+ * `app` из `META_PATH` — `dbName` приложения (Я-24, Р-34) — и файлы ошибок
+ * устройств (Я-65, Р-58). Токен приходит параметром и никуда, кроме
+ * заголовка запроса, не попадает.
  */
 
+import { isErrorsPath, parseErrors, type DeviceErrors } from '../shared/core/errors.ts'
 import { createClient, GitHubError, parseRepo, type TreeEntry } from '../shared/core/github.ts'
 import { META_PATH } from '../shared/core/layout.ts'
 import { parseSummary, SUMMARY_PATH, type Summary } from '../shared/core/summary.ts'
@@ -29,16 +31,33 @@ export type Failure = 'badRepo' | 'noAccess' | 'badToken' | 'noRights' | 'limit'
  */
 type Named = { dbName?: string | null }
 
-export type ReadResult =
+/** Ошибки приложения по его устройствам (Р-58) — только в памяти. */
+export type AppErrors = {
+  /** Чьи они: репозиторий в «Семье» могли сменить. */
+  dataRepo: string
+  /** `id` — путь файла: так его ждёт `gatherErrors` ядра. */
+  files: { id: string; file: DeviceErrors }[]
+  /** Пути, которые не скачались или не разобрались. */
+  missed: string[]
+}
+
+/** Скачанные файлы ошибок по отпечатку; `null` — не разобрался. Второй раз за запуск не качаются. */
+export type ErrorsCache = Map<string, DeviceErrors | null>
+
+/** Ошибки приложения (Р-58). Не просили (`withErrors`) — поля нет вовсе. */
+type WithErrors = { errors?: AppErrors }
+
+type Slice =
   /** Новый срез: его — в архив. */
-  | ({ kind: 'new'; sha: string; summary: Summary } & Named)
+  | { kind: 'new'; sha: string; summary: Summary }
   /** Отпечаток тот же, что у последнего увиденного: файл не качали. */
-  | ({ kind: 'same' } & Named)
+  | { kind: 'same' }
   /** `summary.json` нет — дело приложения, не ошибка (Я-16). */
-  | ({ kind: 'none'; text: string } & Named)
+  | { kind: 'none'; text: string }
   /** Файл есть, но с формой не сходится: словами ядра. */
-  | ({ kind: 'broken'; text: string } & Named)
-  | { kind: 'failed'; failure: Failure; text: string }
+  | { kind: 'broken'; text: string }
+
+export type ReadResult = (Slice & Named & WithErrors) | { kind: 'failed'; failure: Failure; text: string }
 
 export type ReadOptions = {
   /** Репозиторий данных «владелец/имя» — из записи человека. */
@@ -51,6 +70,11 @@ export type ReadOptions = {
    * чтобы раздать имена репозиториев; боту — нет.
    */
   withApp?: boolean
+  /**
+   * Прочитать и файлы ошибок (Р-58): скачанное ложится в этот кеш и второй раз
+   * не качается. Нужно «Линии»; боту — нет, он о них и не спрашивает.
+   */
+  withErrors?: ErrorsCache
   /** Подменяется в тестах. */
   fetch?: typeof globalThis.fetch
 }
@@ -167,8 +191,56 @@ async function dbNameOf(tree: readonly TreeEntry[], blob: (sha: string) => Promi
   }
 }
 
+/**
+ * Файлы ошибок из того же дерева (Я-65, Р-58). Не кидает: непрочитанное —
+ * в `missed`, срезу это не мешает.
+ */
+async function errorsOf(
+  dataRepo: string,
+  tree: readonly TreeEntry[],
+  blob: (sha: string) => Promise<string>,
+  cache: ErrorsCache,
+): Promise<AppErrors> {
+  const errors: AppErrors = { dataRepo, files: [], missed: [] }
+  await Promise.all(
+    tree
+      .filter(({ path }) => isErrorsPath(path))
+      .map(async ({ path, sha }) => {
+        try {
+          if (!cache.has(sha)) cache.set(sha, parseErrors(await blob(sha)))
+        } catch {
+          // Не скачалось — спросится при следующем чтении.
+        }
+        const file = cache.get(sha)
+        if (file) errors.files.push({ id: path, file })
+        else errors.missed.push(path)
+      }),
+  )
+  return errors
+}
+
+/** Срез из дерева: сверка отпечатка, файл, разбор. */
+async function sliceOf(tree: readonly TreeEntry[], blob: (sha: string) => Promise<string>, lastSha: string | null): Promise<Slice> {
+  const entry = tree.find((file) => file.path === SUMMARY_PATH)
+  if (!entry) return { kind: 'none', text: NOT_GIVEN }
+  if (entry.sha === lastSha) return { kind: 'same' }
+  const text = await blob(entry.sha)
+  try {
+    return { kind: 'new', sha: entry.sha, summary: parseSummary(text) }
+  } catch (error) {
+    return { kind: 'broken', text: error instanceof Error ? error.message : 'срез не разобран' }
+  }
+}
+
 /** Прочитать срез одного приложения. Не кидает: всё, что пошло не так, — в итоге словами. */
-export async function readSummary({ dataRepo, token, lastSha, withApp = false, fetch = globalThis.fetch }: ReadOptions): Promise<ReadResult> {
+export async function readSummary({
+  dataRepo,
+  token,
+  lastSha,
+  withApp = false,
+  withErrors,
+  fetch = globalThis.fetch,
+}: ReadOptions): Promise<ReadResult> {
   let repo: { owner: string; name: string }
   try {
     repo = parseRepo(dataRepo)
@@ -189,19 +261,14 @@ export async function readSummary({ dataRepo, token, lastSha, withApp = false, f
   try {
     const client = createClient({ repo: { ...repo, branch }, token, fetch: net.fetch })
     const head = await client.head()
-    // Пустой репозиторий: ни одного коммита — ни среза, ни `meta.json`.
-    if (head === null) return { kind: 'none', text: NOT_GIVEN, ...(withApp ? { dbName: null } : {}) }
-    const tree = await client.tree(head)
+    // Пустой репозиторий: ни одного коммита — ни среза, ни `meta.json`, ни ошибок.
+    const tree = head === null ? [] : await client.tree(head)
+    // Мимо `net`: обрыв на файле ошибок не должен назвать «нет связи» причиной у среза.
+    const aside = createClient({ repo: { ...repo, branch }, token, fetch })
+    const reading = withErrors ? errorsOf(dataRepo, tree, (sha) => aside.blob(sha), withErrors) : undefined
     const named: Named = withApp ? { dbName: await dbNameOf(tree, (sha) => client.blob(sha)) } : {}
-    const entry = tree.find((file) => file.path === SUMMARY_PATH)
-    if (!entry) return { kind: 'none', text: NOT_GIVEN, ...named }
-    if (entry.sha === lastSha) return { kind: 'same', ...named }
-    const text = await client.blob(entry.sha)
-    try {
-      return { kind: 'new', sha: entry.sha, summary: parseSummary(text), ...named }
-    } catch (error) {
-      return { kind: 'broken', text: error instanceof Error ? error.message : 'срез не разобран', ...named }
-    }
+    const slice = await sliceOf(tree, (sha) => client.blob(sha), lastSha)
+    return { ...slice, ...named, ...(reading ? { errors: await reading } : {}) }
   } catch (error) {
     return explain(error, dataRepo, net.offline(), false)
   }

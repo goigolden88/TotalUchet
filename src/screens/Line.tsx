@@ -17,9 +17,11 @@ import { useFamilyHistory } from '../ui/useFamilyHistory.ts'
 import { usePlace } from '../ui/usePlace.ts'
 import { useTitle } from '../ui/useTitle.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem, type Calls } from '../view/attention.ts'
+import { errorGroups } from '../view/errors.ts'
 import { dayWords, NO_PLANS, plansAhead, type PastLine, type PastNode, type PlanNode, type PlansAhead, type RestRow } from '../view/line.ts'
 import { latestOf } from '../view/picture.ts'
 import { NoApps } from './Blocks.tsx'
+import { Errors } from './Errors.tsx'
 import { Head } from './Head.tsx'
 import { HistoryNote } from './HistoryNote.tsx'
 import { NoToken } from './NoToken.tsx'
@@ -31,7 +33,8 @@ import { NoToken } from './NoToken.tsx'
  * в узлах, решает `view/line.ts`; узлы прошлого собраны выше маршрутов
  * (`usePastLine`). Сама лента никуда не прокручивается. Недели, которых нет
  * в архиве, дочитываются из истории, пока экран открыт (`useFamilyHistory`,
- * Р-56); пополнилась лента — место человека сохраняет `KeepPlace`.
+ * Р-56); пополнилась лента — место человека сохраняет `KeepPlace`. Ошибки
+ * приложений — под непрочитанными, только когда они есть (Р-58).
  *
  * Чтение — общее с «Семьёй» (Р-13): сразу — последние увиденные срезы из
  * архива; затем каждое приложение читается само по себе, ошибка одного
@@ -44,10 +47,12 @@ export function Line() {
   const base = useBase()
   const whatsNew = useWhatsNew(base, CHANGES)
   const family = useReadOnOpen()
-  const { apps, token, states, reading, refresh, past, openLine } = family
+  const { apps, token, states, reading, refresh, past, openLine, hiddenErrors, hideErrors } = family
   const history = useFamilyHistory(family, day)
   const latest = useMemo(() => latestOf(states), [states])
   const ahead = useMemo(() => (apps ? plansAhead(apps, latest, day) : null), [apps, latest, day])
+  // `day` — за полночь часть ошибок становится давней.
+  const errors = useMemo(() => (apps && hiddenErrors ? errorGroups(apps, states, hiddenErrors, Date.now()) : []), [apps, states, hiddenErrors, day])
 
   useEffect(openLine, [openLine])
 
@@ -57,7 +62,7 @@ export function Line() {
   usePlace(isReady && (past !== null || !isAnySeen))
 
   return (
-    <KeepPlace className="line-view" of={[past, history]}>
+    <KeepPlace className="line-view" of={[past, history, errors]}>
       <Head title={title} />
 
       {whatsNew.show.length > 0 && <WhatsNew changes={whatsNew.show} onDone={whatsNew.dismiss} />}
@@ -85,6 +90,7 @@ export function Line() {
             </div>
             <Calling calling={calls(apps, latest, day)} />
             <Unread apps={apps} states={states} />
+            <Errors groups={errors} onHide={hideErrors} />
             {token && <AskAi day={day} />}
           </section>
 

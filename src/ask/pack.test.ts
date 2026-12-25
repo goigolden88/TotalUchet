@@ -239,8 +239,8 @@ describe('отбор файлов по имени', () => {
     expect(wanted(always, period)).toEqual(always)
   })
 
-  it('срез и посторонние файлы не качаются', () => {
-    expect(wanted(['summary.json', '.gitignore', 'фото.png', '.vscode/settings.json'], YEAR)).toEqual([])
+  it('срез, ошибки приложения и посторонние файлы не качаются', () => {
+    expect(wanted(['summary.json', '.errors/a.json', '.gitignore', 'фото.png', '.vscode/settings.json'], YEAR)).toEqual([])
   })
 })
 

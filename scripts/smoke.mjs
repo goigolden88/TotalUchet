@@ -42,10 +42,13 @@ import { config } from '../src/app/config.ts'
 import { CHANGES } from '../src/changes.ts'
 import { askFileName } from '../src/shared/core/ask.ts'
 import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
+import { errorsFile } from '../src/shared/core/errors.ts'
+import { blobSha } from '../src/shared/core/github.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { CHOICES, findPeriod, oldBookmark, periodFrom, periodHref, periodTitle, screenPeriod } from '../src/view/periods.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE } from '../src/view/division.ts'
+import { ERRORS_TITLE } from '../src/view/errors.ts'
 import { dayWords, NEAREST_PLANS } from '../src/view/line.ts'
 import { HOLE } from '../src/view/past.ts'
 import { formatValue, shortDate } from '../src/view/values.ts'
@@ -1628,6 +1631,91 @@ async function feedScenario() {
 }
 
 /**
+ * «Ошибки приложений» (Р-58): у «Полки» — файлы двух устройств; блок появился,
+ * раскрыт, скопирован, «Скрыть» переживает перезагрузку, повтор возвращает.
+ * Файлы — только на этот шаг: «Копия всей семьи» их считает.
+ */
+async function errorsScenario() {
+  const files = shelf.files
+  const at = new Date().toISOString()
+  const LONG = `IDBTransactionAbortedWhileWriting${'Entries'.repeat(12)}`
+  const error = (message, count) => ({ at, first: at, count, message, where: '#/entries', built: at })
+  /** Телефон и ноутбук: первая ошибка — на обоих, вторая — с именем репозитория — только на телефоне. */
+  const give = (count) => {
+    const phone = errorsFile('01JPHONE', { device: 'Android, Chrome', built: at, errors: [error('TypeError: полка пуста', count), error(`Error: shelf-data ${LONG}`, 1)] })
+    const laptop = errorsFile('01JLAPTOP', { device: 'Windows, Edge', built: at, errors: [error('TypeError: полка пуста', 2)] })
+    shelf.files = { ...files, [phone.path]: phone.content, [laptop.path]: laptop.content }
+  }
+  const refresh = async () => {
+    await act(`byText('button', 'Обновить').click();`)
+    await sleep(300)
+    await lineSettled()
+  }
+  const block = () => act(`return fold(${JSON.stringify(ERRORS_TITLE)})?.innerText ?? null;`)
+  /** Кнопка внутри блока: «Скрыть» и «Скопировать для задачи» — у каждой ошибки. */
+  const press = async (label, index = 0) => {
+    await act(`[...fold(${JSON.stringify(ERRORS_TITLE)}).querySelectorAll('button')].filter((el) => el.textContent === ${JSON.stringify(label)})[${index}].click();`)
+    await sleep(300)
+  }
+  const clipboard = (works) => run(`navigator.clipboard.writeText = (text) => { window.copied = text; return ${works} ? Promise.resolve() : Promise.reject(new Error('нельзя')) }; true`)
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await refresh()
+  check('ошибок не прислали — блока нет, и слов о них тоже', (await block()) === null && !has(await screen(), 'ошибок'))
+
+  give(10)
+  const start = github.paths.length
+  await refresh()
+  const shut = await block()
+  check('«Ошибки приложений»: блок есть, свёрнут, у заголовка — сколько разных', /·\s*Полка · 2\s*$/.test(shut ?? '') && !has(shut, 'полка пуста'), String(shut))
+  await refresh()
+  const sent = await Promise.all(Object.keys(shelf.files).filter((path) => path.startsWith('.errors/')).map((path) => blobSha(shelf.files[path])))
+  const asked = github.paths.slice(start).filter((path) => sent.some((sha) => path.endsWith(sha)))
+  check('файлы ошибок скачаны по одному разу на два чтения', sent.length === 2 && asked.length === 2, `запросов: ${asked.length}`)
+  const tops = await act(`return ['Зовут', ${JSON.stringify(ERRORS_TITLE)}, 'Спросить ИИ'].map((title) => fold(title).getBoundingClientRect().top).concat(document.querySelector('.line__unread').getBoundingClientRect().top);`)
+  check('«Ошибки приложений» — под «Зовут» и непрочитанными, над «Спросить ИИ»', tops !== null && tops[0] < tops[3] && tops[3] < tops[1] && tops[1] < tops[2], String(tops))
+
+  await act(`byText('button', ${JSON.stringify(ERRORS_TITLE)}).click();`)
+  await sleep(300)
+  const open = (await block()) ?? ''
+  check('у ошибки — экран, счёт обоих устройств, сборка и устройства', has(open, `#/entries · 12 раз · ${shortDate(DAY)} · сборка`) && has(open, 'Windows, Edge; Android, Chrome'), line(open, '12 раз'))
+  const over = await run(`document.documentElement.scrollWidth - document.documentElement.clientWidth`)
+  const small = await act(`return [...fold(${JSON.stringify(ERRORS_TITLE)}).querySelectorAll('button')].filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent).join('|');`)
+  check('320 px: раскрытый блок — прокрутки вбок нет, кнопки не ниже 44 px', over === 0 && small === '', `лишних px: ${over}, низкие: ${small}`)
+
+  const order = open.indexOf('полка пуста') < open.indexOf(LONG) ? [0, 1] : [1, 0]
+  await clipboard(true)
+  await press('Скопировать для задачи', order[1])
+  const copied = String(await run('window.copied'))
+  check('«Скопировать для задачи»: приложение, ошибка, экран', has(await block(), 'Скопировано') && copied.includes('Приложение: Полка') && copied.includes(LONG) && copied.includes('Экран: #/entries'), copied.replace(/\n/g, ' | '))
+  check('в копии нет имени репозитория, токена и метки устройства', !['shelf-data', TOKEN, '01JPHONE'].some((secret) => copied.includes(secret)))
+  await clipboard(false)
+  await press('Скопировать для задачи', order[0])
+  const shown = await act(`return fold(${JSON.stringify(ERRORS_TITLE)}).querySelector('pre.prompt')?.textContent ?? '';`)
+  check('буфер не дался — текст показан', has(await block(), 'Скопировать не вышло') && shown.includes('Сколько раз: 12'), shown.replace(/\n/g, ' | '))
+  await run(`delete navigator.clipboard.writeText`)
+
+  await press('Скрыть', order[0])
+  const left = (await block()) ?? ''
+  check('«Скрыть» — пропала сразу, соседняя на месте', !has(left, 'полка пуста') && has(left, LONG) && /·\s*Полка · 1/.test(left) && !has(left, 'Скрыть все'), left.split('\n')[0])
+  await send('Page.reload')
+  await sleep(1500)
+  await lineSettled()
+  const reloaded = (await block()) ?? ''
+  check('«Скрыть» переживает перезагрузку', !has(reloaded, 'полка пуста') && has(reloaded, LONG), reloaded.split('\n')[0])
+  give(11)
+  await refresh()
+  check('повторилась — вернулась', has((await block()) ?? '', '13 раз'))
+  await press('Скрыть все')
+  check('«Скрыть все» — блока нет', (await block()) === null)
+
+  shelf.files = files
+  await refresh()
+  check('файлы убраны — блока нет', (await block()) === null)
+  await send('Emulation.clearDeviceMetricsOverride')
+}
+
+/**
  * «Экран периода» (Р-54): с недели «Как было» — вся семья за неё, без запросов;
  * «Раньше» дважды, «Назад» один раз — та же строка ряда. Прошлая неделя —
  * слово в слово та же, что с узла «Линии». По прямой ссылке читает один раз за запуск.
@@ -2118,7 +2206,7 @@ const PARTS = {
   // Приложения и токен вписаны формами — и дальше живут; без сети — последним.
   family: [openEmpty, familyScenario, barsScenario, dividedScenario, offlineScenario],
   // Каждый следующий смотрит на недели, которые дочитал `pastScenario`.
-  line: [seedFamily, pastScenario, feedScenario, periodScenario, familyWeeksScenario],
+  line: [seedFamily, pastScenario, feedScenario, periodScenario, familyWeeksScenario, errorsScenario],
   // Связки убирают «Пруд»: списку для бота и копии нужно убранное приложение.
   bundles: [seedWeeks, bundlesScenario, botListScenario, familyCopyScenario],
   // Длинный и один: правит приложения, связку и название и сам возвращает их как были.

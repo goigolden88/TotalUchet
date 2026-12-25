@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { errorsFile } from '../shared/core/errors.ts'
 import { blobSha } from '../shared/core/github.ts'
 import { buildSummary, summaryFile } from '../shared/core/summary.ts'
 import { shelfSummary } from '../shared/testing/shelf.ts'
 import { fakeGitHub } from './fakeGitHub.ts'
-import { appOf, NOT_GIVEN, readSummary } from './read.ts'
+import { appOf, NOT_GIVEN, readSummary, type ErrorsCache, type ReadResult } from './read.ts'
 
 /** Выдуманные: репозиторий, токен, срез «Полки» ядра (Р-01). */
 const REPO = 'someone/shelf-data'
@@ -99,6 +100,94 @@ describe('чтение среза — доступ, потом файл (Р-05)'
     await read(github)
     expect(github.auth.every((value) => value === `Bearer ${TOKEN}`)).toBe(true)
     expect(github.paths.some((path) => path.includes(TOKEN))).toBe(false)
+  })
+})
+
+/** Выдуманный файл ошибок устройства (Р-01). */
+function errorsOn(device: string, message = 'TypeError: полка пуста') {
+  const at = '2026-09-23T10:00:00.000Z'
+  const built = '2026-09-20T10:00:00.000Z'
+  return errorsFile(device, { device, built, errors: [{ at, first: at, count: 1, message, where: '#/shelf', built }] })
+}
+
+describe('ошибки приложения — тем же проходом (Я-65, Р-58)', () => {
+  const PHONE = errorsOn('phone')
+  const LAPTOP = errorsOn('laptop')
+  const BOTH = { [PHONE.path]: PHONE.content, [LAPTOP.path]: LAPTOP.content }
+
+  function withErrors(files: Record<string, string> | null, lastSha: string | null = null, cache: ErrorsCache = new Map()) {
+    const github = fakeGitHub({ [REPO]: { files } })
+    return { github, cache, result: readSummary({ dataRepo: REPO, token: TOKEN, lastSha, withErrors: cache, fetch: github.fetch }) }
+  }
+
+  const blobs = (github: ReturnType<typeof fakeGitHub>) => github.paths.filter((path) => path.includes('/git/blobs/'))
+
+  function errorsIn(result: ReadResult) {
+    if (result.kind === 'failed') throw new Error(result.text)
+    return result.errors
+  }
+
+  const idsIn = (result: ReadResult) => errorsIn(result)?.files.map(({ id }) => id).sort()
+
+  it('файлы двух устройств — оба, вместе со срезом', async () => {
+    const result = await withErrors({ ...FILES, ...BOTH }).result
+    expect(result).toMatchObject({ kind: 'new', summary: SUMMARY })
+    expect(idsIn(result)).toEqual([LAPTOP.path, PHONE.path])
+    expect(errorsIn(result)).toMatchObject({ dataRepo: REPO, missed: [] })
+    expect(errorsIn(result)?.files.find(({ id }) => id === PHONE.path)?.file).toMatchObject({ device: 'phone', errors: [{ where: '#/shelf' }] })
+  })
+
+  it('срез прежний, среза нет, срез кривой — ошибки прочитаны', async () => {
+    expect(idsIn(await withErrors({ ...FILES, ...BOTH }, await blobSha(FILE.content)).result)).toHaveLength(2)
+    const none = await withErrors(BOTH).result
+    expect(none).toMatchObject({ kind: 'none', text: NOT_GIVEN })
+    expect(idsIn(none)).toHaveLength(2)
+    const broken = await withErrors({ ...BOTH, [FILE.path]: '{' }).result
+    expect(broken.kind).toBe('broken')
+    expect(idsIn(broken)).toHaveLength(2)
+  })
+
+  it('кривой файл — пропущен, соседний и срез на месте', async () => {
+    const result = await withErrors({ ...FILES, [PHONE.path]: 'не JSON', [LAPTOP.path]: LAPTOP.content }).result
+    expect(result.kind).toBe('new')
+    expect(errorsIn(result)).toMatchObject({ files: [{ id: LAPTOP.path }], missed: [PHONE.path] })
+  })
+
+  it('файл не скачался, даже из-за связи, — срез показан как всегда', async () => {
+    const sha = await blobSha(PHONE.content)
+    const github = fakeGitHub({ [REPO]: { files: { ...FILES, ...BOTH } } })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith(sha)) throw new TypeError('Failed to fetch')
+      return github.fetch(input, init)
+    }
+    const cache: ErrorsCache = new Map()
+    const result = await readSummary({ dataRepo: REPO, token: TOKEN, lastSha: null, withErrors: cache, fetch })
+    expect(result).toMatchObject({ kind: 'new', summary: SUMMARY, errors: { files: [{ id: LAPTOP.path }], missed: [PHONE.path] } })
+    expect(cache.has(sha)).toBe(false)
+  })
+
+  it('отпечаток знаком — второй раз не качается, и кривой тоже', async () => {
+    const files = { ...FILES, ...BOTH, '.errors/broken.json': '{' }
+    const last = await blobSha(FILE.content)
+    const first = withErrors(files, last)
+    await first.result
+    expect(blobs(first.github)).toHaveLength(3)
+    const second = withErrors(files, last, first.cache)
+    expect(idsIn(await second.result)).toHaveLength(2)
+    expect(blobs(second.github)).toEqual([])
+  })
+
+  it('файлов ошибок нет или репозиторий пуст — ни одного лишнего запроса', async () => {
+    const { github, result } = withErrors(FILES)
+    expect(errorsIn(await result)).toEqual({ dataRepo: REPO, files: [], missed: [] })
+    expect(github.paths).toHaveLength(4)
+    expect(errorsIn(await withErrors(null).result)).toEqual({ dataRepo: REPO, files: [], missed: [] })
+  })
+
+  it('не просили — .errors/ не запрашивается: так читает бот', async () => {
+    const github = fakeGitHub({ [REPO]: { files: { ...FILES, ...BOTH } } })
+    expect(await read(github)).not.toHaveProperty('errors')
+    expect(blobs(github)).toEqual([`${REPO}/git/blobs/${await blobSha(FILE.content)}`])
   })
 })
 
