@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { App } from '../app/model.ts'
 import { fakeGitHub, type FakeRepo } from '../reading/fakeGitHub.ts'
+import { errorsFile } from '../shared/core/errors.ts'
+import { blobSha } from '../shared/core/github.ts'
 import { buildSummary, summaryFile } from '../shared/core/summary.ts'
 import { shelfSummary } from '../shared/testing/shelf.ts'
 import { DEFAULT_TITLE } from '../ui/title.ts'
@@ -81,6 +83,17 @@ describe('запуск бота (Р-23…Р-29)', () => {
     // Только summary.json и только токеном чтения (Я-11, Я-34).
     expect(github.paths.filter((path) => path.includes('/git/blobs/'))).toHaveLength(1)
     expect(new Set(github.auth)).toEqual(new Set([`Bearer ${TOKEN}`]))
+  })
+
+  it('ошибки приложений бот не запрашивает и не шлёт (Р-58)', async () => {
+    const { telegram, sent } = fakeTelegram()
+    const at = '2026-09-26T10:00:00.000Z'
+    const errors = errorsFile('phone', { device: 'phone', built: at, errors: [{ at, first: at, count: 1, message: 'TypeError: полка пуста', where: '#/', built: at }] })
+    const files = { [SLICE.path]: SLICE.content, [errors.path]: errors.content }
+    const github = fakeGitHub({ [SHELF.dataRepo]: { files }, [POND.dataRepo]: { files: { [errors.path]: errors.content } } })
+    await runBot(input(telegram, { fetch: github.fetch }))
+    expect(github.paths.filter((path) => path.includes('/git/blobs/'))).toEqual([`${SHELF.dataRepo}/git/blobs/${await blobSha(SLICE.content)}`])
+    expect(JSON.stringify(sent)).not.toContain('полка пуста')
   })
 
   it('живых нет — одно сообщение без звука, а не молчание (Р-45)', async () => {

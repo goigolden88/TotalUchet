@@ -319,6 +319,24 @@
   row-gap: 0;
 }
 
+/* «Ошибки приложений» (Р-58): между ошибками просторнее, чем внутри одной. */
+.errors__list {
+  gap: 16px;
+}
+
+.errors__actions {
+  margin-top: 8px;
+}
+
+/* Поля поуже: на 360 px обе кнопки встают в ряд. */
+.errors__actions .btn {
+  padding: 0 12px;
+}
+
+.errors__app > .btn {
+  margin-top: 16px;
+}
+
 .call__head,
 .metric__row {
   display: flex;

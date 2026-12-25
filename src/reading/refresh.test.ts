@@ -3,11 +3,12 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '../app/core.ts'
 import { seenId } from '../app/model.ts'
+import { errorsFile, parseErrors } from '../shared/core/errors.ts'
 import { buildSummary, summaryFile } from '../shared/core/summary.ts'
 import { shelfSummary } from '../shared/testing/shelf.ts'
 import { fakeGitHub } from './fakeGitHub.ts'
 import { NOT_GIVEN } from './read.ts'
-import { brief, refreshApp, stateLine, stored } from './refresh.ts'
+import { brief, keepErrors, refreshApp, stateLine, stored } from './refresh.ts'
 import { lastSeen, remember } from './seen.ts'
 
 /** Выдуманные приложение, репозиторий и срезы (Р-01). */
@@ -165,6 +166,43 @@ describe('планы вперёд при чтении (Р-53)', () => {
     await readDay('2026-09-24', plan('2026-10-05'))
     expect((await at('2026-09-22'))?.summary).toEqual(sliceOn('2026-09-22'))
     expect((await at('2026-09-23'))?.summary).toEqual(sliceOn('2026-09-23'))
+  })
+})
+
+describe('ошибки приложения при чтении (Р-58)', () => {
+  const at = '2026-09-23T10:00:00.000Z'
+  const errorsOn = (device: string, count = 1) =>
+    errorsFile(device, { device, built: at, errors: [{ at, first: at, count, message: 'TypeError: полка пуста', where: '#/', built: at }] })
+  const PHONE = errorsOn('phone')
+
+  it('в состоянии при любом срезе; в архив не попадают', async () => {
+    const file = fileOn('2026-09-24')
+    const cases: [Record<string, string>, string][] = [
+      [{ [file.path]: file.content }, 'fresh'],
+      [{ [file.path]: file.content }, 'fresh'],
+      [{ [file.path]: '{' }, 'broken'],
+      [{}, 'none'],
+    ]
+    for (const [files, status] of cases) {
+      const github = fakeGitHub({ [APP.dataRepo]: { files: { ...files, [PHONE.path]: PHONE.content } } })
+      const state = await refreshApp(APP, TOKEN, { errors: new Map(), fetch: github.fetch, now })
+      expect(state).toMatchObject({ status, errors: { files: [{ id: PHONE.path }] } })
+    }
+    expect(JSON.stringify(await db.getAll('seen'))).not.toContain('полка пуста')
+  })
+
+  it('чтение оборвалось или не дочитало файл — остаётся прочитанное раньше', () => {
+    const file = (device: string, count = 1) => ({ id: errorsOn(device).path, file: parseErrors(errorsOn(device, count).content)! })
+    const before = { dataRepo: APP.dataRepo, files: [file('phone'), file('laptop')], missed: [] }
+    expect(keepErrors(before, undefined)).toBe(before)
+    const cut = keepErrors(before, { dataRepo: APP.dataRepo, files: [file('laptop', 5)], missed: [PHONE.path] })
+    expect(cut).toEqual({ dataRepo: APP.dataRepo, files: [file('laptop', 5), file('phone')], missed: [PHONE.path] })
+    // Прочитано целиком — прежнее не держится; чужой репозиторий — тем более.
+    const empty = { dataRepo: APP.dataRepo, files: [], missed: [] }
+    expect(keepErrors(before, empty)).toBe(empty)
+    const other = { dataRepo: 'someone/pond-data', files: [], missed: [PHONE.path] }
+    expect(keepErrors(before, other)).toBe(other)
+    expect(keepErrors(undefined, empty)).toBe(empty)
   })
 })
 

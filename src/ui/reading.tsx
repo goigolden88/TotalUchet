@@ -14,20 +14,24 @@
  *
  * После прохода — имена репозиториев соседям в пустые места общей базы
  * (Р-34): `dbName` каждого узнаёт само чтение. Что лежит в общей базе,
- * держится здесь же — «Семья» сверяет с ним список.
+ * держится здесь же — «Семья» сверяет с ним список. Тем же проходом — ошибки
+ * приложений (Р-58): только в памяти, показывает их «Линия».
  */
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { config } from '../app/config.ts'
 import type { App } from '../app/model.ts'
 import { isCutOff, isDue, isNewDay, type LastRead } from '../reading/again.ts'
-import { brief, refreshApp, stored, type AppState } from '../reading/refresh.ts'
+import type { ErrorsCache } from '../reading/read.ts'
+import { brief, keepErrors, refreshApp, stored, type AppState } from '../reading/refresh.ts'
 import { shareRepos } from '../reading/repos.ts'
 import { lastSeenAll } from '../reading/seen.ts'
 import { family } from '../shared/core/db.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import type { ErrorItem, HiddenErrors } from '../view/errors.ts'
 import type { PastLine } from '../view/line.ts'
 import { useApps } from './useApps.ts'
+import { useHiddenErrors } from './useHiddenErrors.ts'
 import { usePastLine } from './usePastLine.ts'
 import { currentToken, reloadToken, useToken } from './useToken.ts'
 
@@ -59,6 +63,9 @@ export type Reading = {
   openLine: () => () => void
   /** Приложение дочитывает прежние недели (Р-56): узлы ждут его конца. Возвращает «дочитано». */
   holdPast: () => () => void
+  /** Скрытые ошибки приложений (Р-58); `undefined` — ещё читаются. Здесь, а не на экране: «Назад» на «Линию» застаёт их уже прочитанными, и лента не прыгает. */
+  hiddenErrors: HiddenErrors | undefined
+  hideErrors: (app: string, items: readonly ErrorItem[]) => void
 }
 
 const ReadingContext = createContext<Reading | null>(null)
@@ -74,6 +81,8 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   const pass = useRef(0)
   // Последний проход и его токен — по нему решается, пора ли читать снова (Р-40).
   const last = useRef<(LastRead & { token: string }) | null>(null)
+  // Файлы ошибок по отпечатку (Р-58): за запуск каждый качается один раз.
+  const errorFiles = useRef<ErrorsCache>(new Map())
 
   // Общая база не открылась — прежнее остаётся: строки сверки просто нет.
   const reloadRepos = useCallback(async () => {
@@ -127,13 +136,14 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     void reloadRepos()
     const dbNames = new Map<string, string | null>()
     const reads = apps.map((app) =>
-      refreshApp(app, token).then((state) => {
+      refreshApp(app, token, { errors: errorFiles.current }).then((state) => {
         if (pass.current !== current) return
         if (state.dbName !== undefined) dbNames.set(app.id, state.dbName)
         setStates((before) => {
-          // Чтение не дошло до дерева — прежний `dbName` не забывается.
-          const known = state.dbName === undefined ? before.get(app.id)?.dbName : state.dbName
-          return new Map(before).set(app.id, { ...state, dbName: known })
+          // Чтение не дошло до дерева — прежние `dbName` и ошибки не забываются.
+          const was = before.get(app.id)
+          const known = state.dbName === undefined ? was?.dbName : state.dbName
+          return new Map(before).set(app.id, { ...state, dbName: known, errors: keepErrors(was?.errors, state.errors) })
         })
         statuses.push(state.status)
         if (statuses.length === apps.length) {
@@ -170,9 +180,12 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   )
 
   const { past, openLine, holdPast } = usePastLine(apps, states, reading)
+  const { hiddenErrors, hideErrors } = useHiddenErrors(apps, states)
 
   return (
-    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo, past, openLine, holdPast }}>
+    <ReadingContext.Provider
+      value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo, past, openLine, holdPast, hiddenErrors, hideErrors }}
+    >
       {children}
     </ReadingContext.Provider>
   )

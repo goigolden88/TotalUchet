@@ -28,10 +28,12 @@ import { config } from '../src/app/config.ts'
 import { askHref } from '../src/ask/span.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
+import { errorsFile } from '../src/shared/core/errors.ts'
 import { buildSummary, SUMMARY_PATH, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { STALE_TITLE } from '../src/view/attention.ts'
 import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE, NO_SLICES,NOTHING_LIVE } from '../src/view/division.ts'
+import { ERRORS_TITLE } from '../src/view/errors.ts'
 import { HOLE } from '../src/view/past.ts'
 import { NO_PLANS } from '../src/view/line.ts'
 import { oldBookmark, periodHref } from '../src/view/periods.ts'
@@ -270,6 +272,25 @@ function setPlans(isNone) {
   pond.files = (isNone ? pondFiles([]) : pondFiles()).files
 }
 
+/**
+ * Ошибки приложений (Р-58): у «Полки» — одна на двух устройствах и длинная без
+ * пробелов, у «Пруда» — одна, на новой сборке не повторялась. Зовётся после
+ * `setPlans`: он кладёт файлы заново.
+ */
+function addErrors() {
+  const old = `${addDays(DAY, -6)}T18:40:00.000Z`
+  const error = (message, where, count, first, last) => ({ at: `${last}T07:30:00.000Z`, first: `${first}T07:30:00.000Z`, count, message, where, built: old })
+  const empty = error("TypeError: Cannot read properties of undefined (reading 'minutes')", '#/entries', 9, addDays(DAY, -3), addDays(DAY, -1))
+  const long = error(`InvalidStateError: ${'IDBDatabaseTransactionStoreClosed'.repeat(3)}`, '#/settings', 1, DAY, DAY)
+  const add = (repo, id, device, built, errors) => {
+    const file = errorsFile(id, { device, built, errors })
+    repo.files = { ...repo.files, [file.path]: file.content }
+  }
+  add(shelf, 'phone', 'Android, Chrome', old, [empty, long])
+  add(shelf, 'laptop', 'Windows, Edge', old, [{ ...empty, count: 3 }])
+  add(pond, 'phone', 'Android, Samsung Internet', NOW, [error('Error: лодка не найдена', '#/', 1, addDays(DAY, -2), addDays(DAY, -2))])
+}
+
 const github = fakeGitHub({
   [SHELF]: shelf,
   [POND]: pond,
@@ -363,7 +384,8 @@ const UNREAD_CHANGES = `
  * и двумя непрочитанными (Р-48). `history` — что GitHub отвечает на запросы
  * истории среза: `hold` — молчит, `refuse` — отказывает; нет — отвечает.
  * Такой экран открывается перезапуском: прочитанное за запуск не повторяется.
- * `dark` — в тёмной теме; `noPlans` — у свежих приложений планов нет (Р-55).
+ * `dark` — в тёмной теме; `noPlans` — у свежих приложений планов нет (Р-55);
+ * `errors` — приложения прислали ошибки (Р-58).
  */
 const SCREENS = [
   { name: 'line-empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -371,6 +393,8 @@ const SCREENS = [
   { name: 'line-dark', hash: '/', apps: true, dark: true, ready: LINE_READY },
   { name: 'line-far', hash: '/', apps: true, ready: LINE_READY, then: `startsWith('button', 'Дальше — ').click();`, opened: says('день не назван'), after: `startsWith('button', 'Дальше — ').click();` },
   { name: 'line-no-plans', hash: '/', apps: true, noPlans: true, ready: LINE_READY, then: `byText('button', 'Обновить').click();`, opened: `${says(NO_PLANS)} && ${LINE_READY}` },
+  // Ошибки приложений (Р-58). Следующий экран открывается перезапуском: прочитанных ошибок в памяти у него нет.
+  { name: 'line-errors', hash: '/', apps: true, errors: true, ready: LINE_READY, then: `byText('button', 'Обновить').click();`, opened: `byText('button', ${JSON.stringify(ERRORS_TITLE)}) && ${LINE_READY}` },
   // Прежние недели всей семьи (Р-56): дочитываются; отказ — одной строкой, у каждого своя причина с именем репозитория.
   { name: 'line-reading', hash: '/', apps: true, history: 'hold', ready: `${LINE_READ} && ${says('Дочитываю прежние недели…')}` },
   { name: 'line-failed', hash: '/', apps: true, history: 'refuse', ready: `${LINE_READY} && document.querySelector('.line__pasts .history__failed')` },
@@ -753,6 +777,7 @@ let isHistorySpoiled = false
 async function show(screen) {
   setHistoryMode(screen.history)
   setPlans(screen.noPlans === true)
+  if (screen.errors) addErrors()
   await setTheme(screen.dark ? 'dark' : 'light')
   await resize(PHONE, HEIGHT)
   await act(`location.hash = ${JSON.stringify(screen.hash)};`)

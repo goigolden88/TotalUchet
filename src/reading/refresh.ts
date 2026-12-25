@@ -8,7 +8,7 @@
 
 import type { App, Seen } from '../app/model.ts'
 import { shortDate, shortDateTime } from '../view/values.ts'
-import { NOT_GIVEN, readSummary, type Failure } from './read.ts'
+import { NOT_GIVEN, readSummary, type AppErrors, type ErrorsCache, type Failure } from './read.ts'
 import { confirm, forgetOldAhead, lastSeen, remember } from './seen.ts'
 
 export type AppState = {
@@ -24,13 +24,15 @@ export type AppState = {
    * или чтение не дошло до дерева.
    */
   dbName?: string | null
+  /** Ошибки приложения (Р-58) — только в памяти; `undefined` — чтение не дошло до дерева. */
+  errors?: AppErrors
 }
 
 /** Прочитать срез приложения и положить новый в архив. Не кидает. */
 export async function refreshApp(
   app: Pick<App, 'id' | 'dataRepo'>,
   token: string,
-  options: { fetch?: typeof globalThis.fetch; now?: () => string } = {},
+  options: { errors?: ErrorsCache; fetch?: typeof globalThis.fetch; now?: () => string } = {},
 ): Promise<AppState> {
   const now = options.now ?? (() => new Date().toISOString())
   const last = await lastSeen(app.id)
@@ -39,9 +41,12 @@ export async function refreshApp(
     token,
     lastSha: last?.sha ?? null,
     withApp: true,
+    withErrors: options.errors,
     fetch: options.fetch,
   })
+  if (result.kind === 'failed') return { seen: last, status: result.failure, text: result.text }
 
+  const { dbName, errors } = result
   switch (result.kind) {
     case 'new': {
       const seen = await remember(app.id, result.sha, result.summary, now())
@@ -51,19 +56,27 @@ export async function refreshApp(
       } catch {
         // Срез уже прочитан и записан; лишнее уберётся при следующем новом дне.
       }
-      return { seen, status: 'fresh', text: '', dbName: result.dbName }
+      return { seen, status: 'fresh', text: '', dbName, errors }
     }
     case 'same':
       // Тот же отпечаток бывает только у увиденного, но база могла опустеть между шагами.
       return last
-        ? { seen: await confirm(last, now()), status: 'fresh', text: '', dbName: result.dbName }
-        : { seen: undefined, status: 'other', text: 'срез пропал из архива — нажми «Обновить»', dbName: result.dbName }
+        ? { seen: await confirm(last, now()), status: 'fresh', text: '', dbName, errors }
+        : { seen: undefined, status: 'other', text: 'срез пропал из архива — нажми «Обновить»', dbName, errors }
     case 'none':
     case 'broken':
-      return { seen: last, status: result.kind, text: result.text, dbName: result.dbName }
-    case 'failed':
-      return { seen: last, status: result.failure, text: result.text }
+      return { seen: last, status: result.kind, text: result.text, dbName, errors }
   }
+}
+
+/**
+ * Ошибки после нового чтения (Р-58): чтение не дошло до дерева — остаются прежние;
+ * не прочитался один файл — остаётся он же, прочитанный раньше в этом запуске.
+ */
+export function keepErrors(before: AppErrors | undefined, read: AppErrors | undefined): AppErrors | undefined {
+  if (!before || !read || before.dataRepo !== read.dataRepo) return read ?? before
+  const kept = before.files.filter(({ id }) => read.missed.includes(id))
+  return kept.length === 0 ? read : { ...read, files: [...read.files, ...kept] }
 }
 
 /** Состояние, пока не читали: последний увиденный из архива, без сети. */
