@@ -14,7 +14,11 @@
  * который лежит в `src/` сейчас. Падает с кодом 1, если браузер сообщил
  * об ошибке или проверка не сошлась.
  *
- * Обвязка — скилла `browser-smoke-cdp` как есть; сценарий — этого проекта.
+ * Обвязка — скилла `browser-smoke-cdp`; сценарии — этого проекта. Идут
+ * частями — несколько браузеров разом (`smoke-parts.mjs`), у каждой части своя
+ * пустая база. Состав частей — `PARTS` внизу файла; новый сценарий — функция
+ * `…Scenario`, вписанная туда, иначе прогон упадёт. Одна часть:
+ * `npm run smoke -- bundles`.
  */
 
 import { spawn } from 'node:child_process'
@@ -45,14 +49,12 @@ import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE } from '../src/view/division.
 import { dayWords, NEAREST_PLANS } from '../src/view/line.ts'
 import { HOLE } from '../src/view/past.ts'
 import { formatValue, shortDate } from '../src/view/values.ts'
+import { reportPart, runSteps, splitRun } from './smoke-parts.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Адрес собранного приложения. Заполняется, когда поднимется сервер. */
 let APP = ''
-
-/** Свой порт отладки, чтобы не столкнуться с открытым браузером. */
-const DEBUG_PORT = 9333
 
 /** Где искать браузер. Годится любой на Chromium. Свой путь — CHROME_PATH. */
 const BROWSERS = [
@@ -76,16 +78,13 @@ function findBrowser() {
 }
 
 /**
- * Собирает и поднимает просмотр через API Vite, а не `npm run preview`:
+ * Поднимает просмотр через API Vite, а не `npm run preview`:
  * на Windows Node не запускает `.cmd` без оболочки. Адрес — у самого
  * сервера, вместе с `base` из vite.config.ts.
- *
- * Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который
- * молча проверяет вчерашнюю сборку, показывает зелёное на сломанном коде.
  */
 async function startServer() {
-  await build({ root: ROOT, logLevel: 'warn' })
-  const server = await preview({ root: ROOT })
+  // Порт — любой свободный: части идут разом, и рядом может идти другой прогон.
+  const server = await preview({ root: ROOT, preview: { port: 0 } })
   const url = server.resolvedUrls?.local?.[0]
   if (!url) {
     await server.close()
@@ -95,11 +94,12 @@ async function startServer() {
   return server
 }
 
-/** Адрес вкладки в протоколе отладки. */
+/** Адрес вкладки в протоколе отладки. Порт браузер выбирает сам и пишет в профиль. */
 async function pageSocket() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
-      const tabs = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json())
+      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
       const page = tabs.find((tab) => tab.type === 'page')
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -250,12 +250,20 @@ async function go(hash) {
   await sleep(700)
 }
 
-/** Ждёт, пока выражение на странице станет истинным. */
+/**
+ * Ждёт, пока выражение на странице станет истинным. Страница посреди
+ * перезагрузки не отвечает или отвечает исключением — это не конец, опрос
+ * идёт дальше; исключение, державшееся до самого срока, — ошибка прогона.
+ */
 async function waitFor(expression, ms = 10_000) {
+  let thrown
   for (let spent = 0; spent < ms; spent += 250) {
-    if ((await run(`Boolean(${expression})`)) === true) return true
+    const reply = await send('Runtime.evaluate', { expression: `Boolean(${expression})`, awaitPromise: true, returnByValue: true })
+    if (reply?.result?.value === true) return true
+    thrown = reply?.exceptionDetails
     await sleep(250)
   }
+  if (thrown) problems.push(thrown.exception?.description ?? thrown.text)
   return false
 }
 
@@ -522,7 +530,7 @@ async function pickDay(day) {
   await sleep(300)
 }
 
-async function botList() {
+async function botListScenario() {
   await go('/settings')
   await act(`byText('button', 'Телеграм-бот').click();`)
   await sleep(300)
@@ -608,7 +616,7 @@ async function botList() {
  * прочитался ни один — файла нет. Свой репозиторий (Р-37) в прогоне не
  * вписан — в файле последним, с причиной.
  */
-async function familyCopy() {
+async function familyCopyScenario() {
   const name = copyFileName(DAY)
   const file = join(profile, name)
   const press = `byText('button', 'Скачать копию').click();`
@@ -669,7 +677,7 @@ async function familyCopy() {
  * с названием книги вместо `id`; деньги сняты и не качаются, пока не включены;
  * выбор помнится; без связи — причина, а не вечное «Читаю».
  */
-async function askAi() {
+async function askAiScenario() {
   const year = spanLabel('year', DAY)
   const give = `[...document.querySelectorAll('.ask .btn')].find((el) => ['Поделиться файлом', 'Сохранить файл'].includes(el.textContent))`
   const ready = `${give} && !${give}.disabled`
@@ -756,7 +764,7 @@ async function askAi() {
  * со счётом, и «Линия» видна под ней сразу. «Показать» раскрывает список,
  * «Понятно» убирает блок насовсем.
  */
-async function manyUpdates() {
+async function manyUpdatesScenario() {
   const COUNT = `Обновлений: ${CHANGES.length}`
   const LATEST = CHANGES.at(-1).lines[0]
   const reload = async () => {
@@ -813,17 +821,22 @@ async function manyUpdates() {
 
 // ─── Сценарий ──────────────────────────────────────────────────────────────
 
-/**
- * Обычный путь человека. Ровно то, что делают каждый день; экраны, куда
- * никто не ходит, сюда добавлять незачем.
- */
-async function scenario(profile) {
+/** Вкладка до первой загрузки: протокол и скачивание. С этого начинается каждая часть. */
+async function preparePage() {
   await send('Runtime.enable')
   await send('Page.enable')
 
   // Скачанное — во временный профиль, который удаляется после прогона.
   // Без этого headless Chrome кладёт файлы в «Загрузки» человека.
   await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile })
+}
+
+/**
+ * Обычный путь человека. Ровно то, что делают каждый день; экраны, куда
+ * никто не ходит, сюда добавлять незачем.
+ */
+async function scenario() {
+  await preparePage()
 
   await send('Page.navigate', { url: APP })
   await sleep(2000)
@@ -931,7 +944,10 @@ async function scenario(profile) {
   const report = await screen()
   check('отчёт об ошибке открылся', has(report, 'Открыть на GitHub') || has(report, 'Скопировать'))
   check('в отчёте — «Синхронизация: выключена»: не настроена (Р-33)', has(report, 'Синхронизация: выключена'))
+}
 
+/** «Семья», токен и первое чтение — с пустой базы. */
+async function familyScenario() {
   // ── Этап 1: срезы с подставного GitHub. Запросы к api.github.com
   // до сети не доходят — отвечает подставной.
   await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*' }] })
@@ -1094,20 +1110,10 @@ async function scenario(profile) {
   await sleep(300)
   await go('/')
   await waitFor(`!document.querySelector('.refresh button').disabled`)
+}
 
-  await bars()
-  await divided()
-  await past()
-  await feed()
-  await period()
-  await familyWeeks()
-  await bundles()
-  await botList()
-  await familyCopy()
-  await comingBack()
-  await askAi()
-  await manyUpdates()
-
+/** Обрыв связи и запуск без сети. Последним в своей части: дальше сети нет. */
+async function offlineScenario() {
   // Без связи с GitHub — последний увиденный с датой прочтения.
   githubDown = true
   await act(`byText('button', 'Обновить').click();`)
@@ -1167,7 +1173,7 @@ async function comeBack() {
  * «Обновить» здесь нажимается один раз — узнать, сколько запросов в проходе.
  * Прежние недели, которые «Линия» дочитывает следом (Р-56), — не в счёт.
  */
-async function comingBack() {
+async function comingBackScenario() {
   const ordinary = () => github.paths.flatMap((path, index) => (isHistory(path) ? [] : [github.auth[index]]))
   const count = async (step) => {
     const before = ordinary().length
@@ -1256,7 +1262,7 @@ async function comingBack() {
  * полосы; числа и основания на месте, отдельных блоков нет. Траты одной
  * валюты по видам — тоже серия, разные валюты — нет (Р-38).
  */
-async function bars() {
+async function barsScenario() {
   for (const choice of CHOICES) {
     await openPeriod(choice.id)
     const rows = await act(`
@@ -1288,7 +1294,7 @@ async function bars() {
  * прежние слова. Рядом с идущей неделей — прошлая, нули и «не известно»
  * свёрнуты, смена отрезка делит заново. Свои приложения за собой убирает.
  */
-async function divided() {
+async function dividedScenario() {
   await go('/family')
   await addApp('Роща', GROVE, 'https://example.org/grove/')
   await addApp('Ручей', BROOK, 'https://example.org/brook/')
@@ -1375,7 +1381,7 @@ async function divided() {
  */
 const PAST_DAYS = 35
 
-async function past() {
+async function pastScenario() {
   const day = addDays(DAY, -PAST_DAYS)
   const at = `${day}T08:00:00.000Z`
   const sessions = [{ id: 's0', updatedAt: at, date: day, bookId: 'b', minutes: 45 }]
@@ -1485,7 +1491,7 @@ async function past() {
  * не ждёт; полный проход — раз в день. Опечатка здесь на время — настоящий
  * репозиторий: непрочитанное приложение полного прохода не даёт.
  */
-async function familyWeeks() {
+async function familyWeeksScenario() {
   const BACK = 2
   const day = addDays(DAY, -7 * BACK)
   const periods = summaryPeriods(day).map((period) => ({ ...period, through: null, metrics: [row('pond.visits', 'Выходы к пруду', count(17))] }))
@@ -1554,7 +1560,7 @@ async function familyWeeks() {
  * и «Зовут» в первом же окне узкого телефона, «Назад» с «Экрана периода» —
  * то же место и то же раскрытое. Недели «Полки» прочитаны шагом раньше.
  */
-async function feed() {
+async function feedScenario() {
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
   await run('window.scrollTo(0, 0)')
   await waitFor(`${LINE_READY} && document.querySelectorAll('.line__past').length > 6`)
@@ -1627,7 +1633,7 @@ async function feed() {
  * слово в слово та же, что с узла «Линии». По прямой ссылке читает один раз за запуск.
  * Недели «Полки» прочитаны шагом раньше, у «Пруда» — только сегодняшний срез.
  */
-async function period() {
+async function periodScenario() {
   const BACK = 3
   const open = `document.querySelector('.period-view section.block')`
   const week = (back) => periodTitle(periodFrom('week', addDays(DAY, -7 * back), DAY))
@@ -1710,7 +1716,7 @@ function pick(label) {
  * приложениями, строку, которой нет в отрезке и нет
  * в срезе вовсе, путь «поправь связку», убранное приложение.
  */
-async function bundles() {
+async function bundlesScenario() {
   await go('/family')
   await waitFor(`document.body.innerText.includes('Новая связка')`)
   check('«Семья»: «Связки» — пока нет', /Связки\s*·\s*нет/i.test((await screen()).replace(/ /g, ' ')))
@@ -1801,9 +1807,135 @@ async function bundles() {
 
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
+/*
+ * Начало части: то, что прежние сценарии оставляют следующим. Части идут
+ * порознь, поэтому каждая, кроме первых двух, кладёт это в свою базу сама —
+ * мимо экрана: через экран то же самое проверяет `familyScenario`. Поменялась
+ * модель — поправить и здесь.
+ */
+
+/** Идентификатор записи по её номеру: ULID, раньше всех созданных прогоном. */
+const seedId = (number) => `01JSEED${String(number).padStart(19, '0')}`
+const SHELF_ID = seedId(1)
+const POND_ID = seedId(4)
+
+/** Разделы «Настроек», которые `scenario` раскрыл и так оставил: «Как было» у названия ищет `botListScenario`. */
+const OPENED = { 'settings:title': false, 'settings:copy': false, 'settings:about': false, 'settings:about:report': false }
+
+/** Кладёт записи: `{ база: { хранилище: [записи] } }`. Базы к этому времени завело приложение. */
+async function put(bases) {
+  await run(`(async () => {
+    for (const [name, stores] of Object.entries(${JSON.stringify(bases)})) {
+      const base = await new Promise((done, fail) => { const ask = indexedDB.open(name); ask.onsuccess = () => done(ask.result); ask.onerror = () => fail(ask.error); });
+      const tx = base.transaction(Object.keys(stores), 'readwrite');
+      for (const [store, rows] of Object.entries(stores)) for (const row of rows) tx.objectStore(store).put(row);
+      await new Promise((done, fail) => { tx.oncomplete = done; tx.onerror = () => fail(tx.error); });
+      base.close();
+    }
+  })()`)
+  await send('Page.reload')
+  await sleep(1000)
+}
+
+/** Приложение открыто на пустой базе, разделы «Настроек» раскрыты. */
+async function openEmpty() {
+  await preparePage()
+  await send('Page.navigate', { url: APP })
+  // База, открытая раньше приложения, вышла бы пустой, без хранилищ.
+  const wanted = JSON.stringify(['family', config.dbName])
+  const bases = () => run(`indexedDB.databases().then((all) => ${wanted}.every((name) => all.some((base) => base.name === name)))`)
+  let ready = await waitFor(`document.body.innerText.includes('Приложений пока нет')`, 30_000)
+  for (let i = 0; ready && !(await bases()); i++) {
+    if (i === 40) ready = false
+    await sleep(250)
+  }
+  if (!ready) throw new Error('начало части: приложение не открылось на пустой базе')
+  // Работник берёт страницу под управление только со следующей загрузки: дождаться его до перезагрузки в `put`.
+  const worker = await run(`Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((done) => setTimeout(done, 30_000, false))])`)
+  if (!worker) throw new Error('начало части: работник не установился')
+  await put({ [config.dbName]: { settings: [{ key: 'folds', value: OPENED }] } })
+  await waitFor(`document.body.innerText.includes('Приложений пока нет')`, 30_000)
+}
+
+/**
+ * После `familyScenario` и `dividedScenario`: четыре приложения, два убранных,
+ * токен «семья»; «Линия» открыта и срезы прочитаны. `weeks` — и прежние недели
+ * «Полки», дочитанные сегодня; `bundled` — и связка, у которой «Пруд» убран.
+ */
+async function seed({ weeks = false, bundled = false } = {}) {
+  await openEmpty()
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*' }] })
+
+  const at = new Date().toISOString()
+  const app = (order, name, dataRepo, site, more) => ({ id: seedId(order), updatedAt: at, name, dataRepo, site: `https://example.org/${site}/`, order, ...more })
+  const apps = [
+    app(1, 'Полка', SHELF, 'shelf'),
+    app(2, 'Грядка', BED, 'bed'),
+    app(3, 'Опечатка в имени', TYPO, 'typo'),
+    app(4, 'Пруд', POND, 'pond', bundled ? { deleted: true } : {}),
+    app(5, 'Роща', GROVE, 'grove', { deleted: true }),
+    app(6, 'Ручей', BROOK, 'brook', { deleted: true }),
+  ]
+  const settings = [{ key: 'syncEnabled', value: true }]
+  const seen = []
+  if (weeks) {
+    settings.push({ key: 'historyDay', value: { day: DAY, apps: apps.slice(0, 4).map(({ id, dataRepo }) => `${id} ${dataRepo}`) } })
+    const sessions = [5, 4, 3, 2, 1].map((back) => ({ id: `h${back}`, updatedAt: at, date: addDays(DAY, -7 * back), bookId: 'b', minutes: 50 + back }))
+    for (const { id, date } of sessions) {
+      const known = sessions.filter((one) => one.date <= date)
+      const summary = buildSummary(shelfSummary({ sessions: known, books: [] }, date), { sessions: known }, date)
+      seen.push({ id: `${SHELF_ID}:${date}`, updatedAt: at, app: SHELF_ID, computedOn: date, readAt: at, sha: `seed-${id}`, summary })
+    }
+  }
+  const rows = [['reading', SHELF_ID], ['pond.visits', POND_ID], ['pond.fish', POND_ID]].map(([key, id]) => ({ app: id, key }))
+  const bundles = bundled ? [{ id: seedId(7), updatedAt: at, name: 'Рядом', order: 1, rows }] : []
+
+  await put({
+    family: { token: [{ key: 'token', value: TOKEN }] },
+    [config.dbName]: { apps, seen, bundles, settings },
+  })
+  const ready = await waitFor(`${LINE_READY} && document.body.innerText.includes('Чтение')`, 30_000)
+  if (!ready) throw new Error('начало части: «Линия» не прочитала срезы')
+  await lineSettled()
+}
+
+const seedFamily = () => seed()
+const seedWeeks = () => seed({ weeks: true })
+const seedBundle = () => seed({ weeks: true, bundled: true })
+
+/**
+ * Части прогона: идут разом, у каждой свой браузер и пустая база, внутри —
+ * шаги подряд. Каждый `…Scenario` — ровно в одной части, забытый роняет прогон.
+ *
+ * Новый сценарий — функция `async function имяScenario()` выше и её имя здесь,
+ * в `PARTS`, а не вызовом в `scenario()`. Без `Scenario` на конце имени забытый
+ * не заметят. Место — в конец части, чьи данные ему нужны (в `family` — перед
+ * `offlineScenario`). Хватает приложений, токена и срезов — в конец `start`,
+ * самой короткой, с `seedFamily` перед ним; нужна связка — `seedBundle`. Длинный,
+ * с полминуты, — своей частью: `имя: [seedBundle, имяScenario]`. Сценарии одной
+ * части видят записи друг друга, разных — нет; время частей — в конце вывода.
+ */
+const PARTS = {
+  // Пустая база: вкладки, «Справка», «Настройки» без единого приложения.
+  start: [scenario],
+  // Приложения и токен вписаны формами — и дальше живут; без сети — последним.
+  family: [openEmpty, familyScenario, barsScenario, dividedScenario, offlineScenario],
+  // Каждый следующий смотрит на недели, которые дочитал `pastScenario`.
+  line: [seedFamily, pastScenario, feedScenario, periodScenario, familyWeeksScenario],
+  // Связки убирают «Пруд»: списку для бота и копии нужно убранное приложение.
+  bundles: [seedWeeks, bundlesScenario, botListScenario, familyCopyScenario],
+  back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario],
+}
+
+// Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который
+// молча проверяет вчерашнюю сборку, показывает зелёное на сломанном коде.
+const steps = await splitRun(import.meta.url, PARTS, () => build({ root: ROOT, logLevel: 'warn' }))
+
 let server
 let browser
 let profile
+
+process.on('exit', () => browser?.kill())
 
 try {
   server = await startServer()
@@ -1812,7 +1944,7 @@ try {
     findBrowser(),
     [
       '--headless=new',
-      `--remote-debugging-port=${DEBUG_PORT}`,
+      '--remote-debugging-port=0',
       // Пустой временный профиль: своей базы у прогона нет и быть не должно.
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -1823,7 +1955,7 @@ try {
   )
 
   await connect(await pageSocket())
-  await scenario(profile)
+  await runSteps(steps, checks)
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -1857,8 +1989,9 @@ if (problems.length > 0) {
 const bad = failed.length > 0 || problems.length > 0
 console.log(
   bad
-    ? `\nПрогон не прошёл: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
-    : `\nПрогон прошёл: ${checks.length} проверок, ошибок нет`,
+    ? `\nЧасть не прошла: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
+    : `\nЧасть прошла: ${checks.length} проверок, ошибок нет`,
 )
 
+await reportPart(checks, problems)
 process.exit(bad ? 1 : 0)
