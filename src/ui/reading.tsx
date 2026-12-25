@@ -57,6 +57,8 @@ export type Reading = {
   past: PastLine | null
   /** «Линия» открыта: узлы собираются только при ней. Возвращает «закрыта». */
   openLine: () => () => void
+  /** Приложение дочитывает прежние недели (Р-56): узлы ждут его конца. Возвращает «дочитано». */
+  holdPast: () => () => void
 }
 
 const ReadingContext = createContext<Reading | null>(null)
@@ -167,10 +169,10 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     [refresh],
   )
 
-  const { past, openLine } = usePastLine(apps, states, reading)
+  const { past, openLine, holdPast } = usePastLine(apps, states, reading)
 
   return (
-    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo, past, openLine }}>
+    <ReadingContext.Provider value={{ apps, token, states, reading, refresh, readOnce, reread, repos, writeRepo, past, openLine, holdPast }}>
       {children}
     </ReadingContext.Provider>
   )

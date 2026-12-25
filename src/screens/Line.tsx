@@ -3,14 +3,17 @@ import { Link } from 'react-router-dom'
 import type { App } from '../app/model.ts'
 import { askHref, spanLabel } from '../ask/span.ts'
 import { CHANGES } from '../changes.ts'
+import { missedText, type Missed } from '../reading/historyQueue.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import type { DateStr } from '../shared/core/dates.ts'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useToday } from '../shared/ui/useToday.ts'
+import { KeepPlace } from '../ui/KeepPlace.tsx'
 import { useReadOnOpen } from '../ui/reading.tsx'
 import { useBase } from '../ui/useBase.ts'
+import { useFamilyHistory } from '../ui/useFamilyHistory.ts'
 import { usePlace } from '../ui/usePlace.ts'
 import { useTitle } from '../ui/useTitle.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem, type Calls } from '../view/attention.ts'
@@ -18,6 +21,7 @@ import { dayWords, NO_PLANS, plansAhead, type PastLine, type PastNode, type Plan
 import { latestOf } from '../view/picture.ts'
 import { NoApps } from './Blocks.tsx'
 import { Head } from './Head.tsx'
+import { HistoryNote } from './HistoryNote.tsx'
 import { NoToken } from './NoToken.tsx'
 
 /**
@@ -25,7 +29,9 @@ import { NoToken } from './NoToken.tsx'
  * Планы приложений — дальние выше, ближайшие у черты; «Сейчас» с «Зовут»;
  * ниже — прошлые недели и месяцы, узел открывает «Экран периода». Что стоит
  * в узлах, решает `view/line.ts`; узлы прошлого собраны выше маршрутов
- * (`usePastLine`). Сама лента никуда не прокручивается.
+ * (`usePastLine`). Сама лента никуда не прокручивается. Недели, которых нет
+ * в архиве, дочитываются из истории, пока экран открыт (`useFamilyHistory`,
+ * Р-56); пополнилась лента — место человека сохраняет `KeepPlace`.
  *
  * Чтение — общее с «Семьёй» (Р-13): сразу — последние увиденные срезы из
  * архива; затем каждое приложение читается само по себе, ошибка одного
@@ -37,7 +43,9 @@ export function Line() {
   const day = useToday()
   const base = useBase()
   const whatsNew = useWhatsNew(base, CHANGES)
-  const { apps, token, states, reading, refresh, past, openLine } = useReadOnOpen()
+  const family = useReadOnOpen()
+  const { apps, token, states, reading, refresh, past, openLine } = family
+  const history = useFamilyHistory(family, day)
   const latest = useMemo(() => latestOf(states), [states])
   const ahead = useMemo(() => (apps ? plansAhead(apps, latest, day) : null), [apps, latest, day])
 
@@ -49,7 +57,7 @@ export function Line() {
   usePlace(isReady && (past !== null || !isAnySeen))
 
   return (
-    <div className="line-view">
+    <KeepPlace className="line-view" of={[past, history]}>
       <Head title={title} />
 
       {whatsNew.show.length > 0 && <WhatsNew changes={whatsNew.show} onDone={whatsNew.dismiss} />}
@@ -80,18 +88,22 @@ export function Line() {
             {token && <AskAi day={day} />}
           </section>
 
-          {isAnySeen ? (
-            past && <PastNodes past={past} />
-          ) : (
-            <section aria-labelledby="line-past">
+          {(!isAnySeen || past) && (
+            <section className="line__pasts" aria-labelledby="line-past">
               <h2 id="line-past">Прошлое</h2>
-              <p className="muted">Прошлое появится, когда срезы прочитаются.</p>
+              <HistoryNote reading={history.reading} failed={failedNote(history.missed)} />
+              {isAnySeen && past ? <PastNodes past={past} /> : <p className="muted">Прошлое появится, когда срезы прочитаются.</p>}
             </section>
           )}
         </>
       )}
-    </div>
+    </KeepPlace>
   )
+}
+
+function failedNote(missed: readonly Missed[]) {
+  if (missed.length === 0) return null
+  return { text: missedText(missed), isOffline: missed.every(({ failure }) => failure === 'offline') }
 }
 
 // ─── Впереди ───────────────────────────────────────────────────────────────
@@ -267,8 +279,7 @@ function AskAi({ day }: { day: DateStr }) {
 /** Свёрнутость «По неделям» — по номеру месяца назад, а не по дате: иначе настройки растут без конца. */
 function PastNodes({ past: { nodes, earlier } }: { past: PastLine }) {
   return (
-    <section className="line__pasts" aria-labelledby="line-past">
-      <h2 id="line-past">Прошлое</h2>
+    <>
       <ol className="line">
         {nodes.map((node) => (
           <li key={node.key} className="line__node">
@@ -298,7 +309,7 @@ function PastNodes({ past: { nodes, earlier } }: { past: PastLine }) {
           Раньше: {earlier.name}
         </Link>
       )}
-    </section>
+    </>
   )
 }
 
