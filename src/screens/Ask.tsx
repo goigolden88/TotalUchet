@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { config } from '../app/config.ts'
 import { familyText, packLine, type AskApp } from '../ask/pack.ts'
-import { FAMILY_SPANS, familyPeriod, familyQuestions, spanFrom, spanLabel, type FamilySpan } from '../ask/span.ts'
+import { ANSWERS_PATH, FAMILY_SPANS, familyPeriod, familyQuestions, spanFrom, spanLabel, type FamilySpan } from '../ask/span.ts'
 import { askFileName, OWN_QUESTION, questionText, sizeText } from '../shared/core/ask.ts'
 import { formatPeriod } from '../shared/core/dates.ts'
 import { canShareFiles, copyText, deliver } from '../shared/ui/deliver.ts'
@@ -11,6 +11,7 @@ import { differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useReading } from '../ui/reading.tsx'
+import { rememberAsk, useAnswers } from '../ui/useAnswers.ts'
 import { useAskApps, type AskRow } from '../ui/useAskApps.ts'
 import { useToken } from '../ui/useToken.ts'
 import { NoToken } from './NoToken.tsx'
@@ -36,6 +37,7 @@ export function Ask() {
   const span = spanFrom(params.get('span'))
   const period = useMemo(() => familyPeriod(span, day), [span, day])
   const { rows, reading, pick } = useAskApps(apps, token, period, states)
+  const answers = useAnswers()
 
   const questions = familyQuestions(span, day)
   // null — не выбирали: первый вопрос периода. «Итог года» вне года не показывается — тоже первый.
@@ -65,9 +67,19 @@ export function Ask() {
     setManual(false)
   }
 
-  /** Текст ушёл. Отдали с готовым вопросом — свой, набранный раньше, остался здесь. */
+  /**
+   * Текст ушёл. Отдали с готовым вопросом — свой, набранный раньше, остался здесь.
+   * Что было в файле, помнит устройство: подставится к ответу ИИ (Р-61).
+   */
   function carried() {
     if (chosen === OWN_QUESTION) setGiven(own)
+    rememberAsk({
+      day,
+      from: period.from,
+      to: period.to,
+      question: questions.find((each) => each.id === chosen)?.label ?? own.trim(),
+      apps: picked.filter((row) => row.read && !('failed' in row.read)).map((row) => row.app.id),
+    })
   }
 
   async function send() {
@@ -106,6 +118,14 @@ export function Ask() {
           никуда ничего не отправляет. В файле — записи как есть, вместе со здоровьем и заметками.
         </p>
       </header>
+
+      {answers && answers.length > 0 && (
+        <p>
+          <Link className="btn" to={ANSWERS_PATH}>
+            Итоги ИИ · {answers.length}
+          </Link>
+        </p>
+      )}
 
       {token === null && <NoToken />}
 
@@ -224,6 +244,9 @@ export function Ask() {
               <button type="button" className="btn" onClick={() => void copy()} disabled={text === null || busy}>
                 Скопировать
               </button>
+              <Link className="btn" to={ANSWERS_PATH}>
+                Сохранить ответ ИИ
+              </Link>
             </div>
             {note && <p className="muted">{note}</p>}
             {error && <p className="error">{error}</p>}

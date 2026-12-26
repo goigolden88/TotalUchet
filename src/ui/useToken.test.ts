@@ -90,12 +90,12 @@ describe('своя синхронизация (Р-33)', () => {
     expect((await family.read()).repos[config.dbName]).toBe('someone/meta-data')
   })
 
-  it('едут все три хранилища: apps.json, seen/ГГГГ-ММ.json, bundles.json; чужие файлы — нет', () => {
+  it('едут все четыре хранилища: apps.json, seen/ГГГГ-ММ.json, bundles.json, answers/ГГГГ-ММ.json; чужие файлы — нет', () => {
     const plan = sync.planDownload(
-      { 'apps.json': 'a', 'seen/2026-09.json': 'b', 'bundles.json': 'c', 'summary.json': 'd', 'README.md': 'e' },
+      { 'apps.json': 'a', 'seen/2026-09.json': 'b', 'bundles.json': 'c', 'answers/2026-12.json': 'f', 'summary.json': 'd', 'README.md': 'e' },
       {},
     )
-    expect(plan.merged).toEqual(['apps.json', 'bundles.json', 'seen/2026-09.json'])
+    expect(plan.merged).toEqual(['answers/2026-12.json', 'apps.json', 'bundles.json', 'seen/2026-09.json'])
   })
 
   it('meta.json — с app totaluchet: в чужой репозиторий проход не пишет (Я-24)', () => {

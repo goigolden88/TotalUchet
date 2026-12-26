@@ -514,6 +514,76 @@
   margin-bottom: 8px;
 }
 
+/* ─── «Итоги ИИ» (Р-61) ─────────────────────────────────────────────────── */
+
+/* Слова человека и ИИ: длинный адрес переносится, а не раздвигает экран. */
+.answers__source,
+.answers__item,
+.answers__asked,
+.answers__text {
+  overflow-wrap: anywhere;
+}
+
+.answers__source {
+  margin: 0;
+}
+
+/* Три даты: на узком телефоне — друг под другом. */
+.answers__dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+/* Поле даты у Safari шире своего места само по себе. */
+.answers__dates .field,
+.answers__dates input {
+  min-width: 0;
+}
+
+.answers__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Строка списка — ссылка целиком, под палец. */
+.answers__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.answers__when strong::after {
+  content: '\00a0›';
+  color: var(--muted);
+}
+
+/* Свой вопрос бывает длинным: в списке — две строки, целиком — в самом итоге. */
+.answers__question {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.answers__asked,
+.answers__text {
+  white-space: pre-wrap;
+}
+
+.answers__text {
+  margin-top: 16px;
+}
+
 /* ─── Связки (Р-19, Р-21) ───────────────────────────────────────────────── */
 
 /* Приложение внутри связки: заголовок, свежесть, строки — столбиком, не таблицей. */

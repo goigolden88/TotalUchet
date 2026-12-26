@@ -6,8 +6,8 @@
  * Общий интерфейс ядра получает его контекстом — `<CoreProvider>` в `app.tsx`.
  *
  * Синхронизация своих записей — ядром, токеном «семья» (Р-33, Я-36):
- * `apps`, `seen`, `bundles` в свой репозиторий данных. `sync` — тоже
- * в `CoreProvider`.
+ * `apps`, `seen`, `bundles`, `answers` в свой репозиторий данных. `sync` —
+ * тоже в `CoreProvider`.
  */
 
 import { createDb } from '../shared/core/db.ts'

@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { App } from '../app/model.ts'
-import { askHref, spanLabel } from '../ask/span.ts'
+import { ANSWERS_PATH, askHref, spanLabel } from '../ask/span.ts'
 import { CHANGES } from '../changes.ts'
 import { missedText, type Missed } from '../reading/historyQueue.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
@@ -274,6 +274,9 @@ function AskAi({ day }: { day: DateStr }) {
         </Link>
         <Link className="btn" to={askHref('quarter')}>
           За {spanLabel('quarter', day)}
+        </Link>
+        <Link className="btn" to={ANSWERS_PATH}>
+          Итоги ИИ
         </Link>
       </div>
     </Fold>
