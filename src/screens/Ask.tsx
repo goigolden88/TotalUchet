@@ -120,7 +120,7 @@ export function Ask() {
       </header>
 
       {answers && answers.length > 0 && (
-        <p>
+        <p className="block">
           <Link className="btn" to={ANSWERS_PATH}>
             Итоги ИИ · {answers.length}
           </Link>

@@ -25,7 +25,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
 import { config } from '../src/app/config.ts'
-import { askHref } from '../src/ask/span.ts'
+import { ANSWERS_PATH, answerHref, askHref } from '../src/ask/span.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
 import { errorsFile } from '../src/shared/core/errors.ts'
@@ -370,6 +370,52 @@ const setBundle = (isPut) => `new Promise((resolve, reject) => {
   };
 })`
 
+/**
+ * Итоги ИИ (Р-61), выдуманные: с готовым вопросом, со своим — длинным, и без
+ * вопроса; в ответе — таблица и адрес длиннее экрана. И последний отданный файл.
+ */
+const ANSWER_TEXT = [
+  '# **Мой 2026** — тихий год у воды',
+  '',
+  'Записи есть с марта по декабрь; января и февраля нет, и на весь год я их не растягиваю.',
+  '',
+  '| Месяц | Прогулки | Чтение | Заметка |',
+  '|---|---|---|---|',
+  '| Октябрь | 9 | 4 ч 20 мин | дожди, больше чтения |',
+  '',
+  '- Прогулок больше всего в августе — **14**.',
+  `- Подробнее: https://example.org/${'pond-'.repeat(20)}`,
+].join('\n')
+const ASK_LAST = { day: DAY, from: '2026-11-17', to: DAY, question: 'Что изменилось', apps: [] }
+const ANSWERS = [
+  { id: 'a1', day: DAY, from: '2026-01-01', to: '2026-12-31', question: 'Итог года', text: ANSWER_TEXT },
+  {
+    id: 'a2',
+    day: '2026-12-01',
+    from: '2026-11-02',
+    to: '2026-12-01',
+    question: 'Как прогулки у пруда связаны с тем, сколько я читаю по вечерам, и что из этого заметно по выходным, а что — в будни, когда времени на то и другое почти нет?',
+    text: 'По выходным вы и гуляете, и читаете больше обычного: из девяти суббот с прогулкой чтение было в семи. Совпадение — не причина, а будней в записях слишком мало.',
+  },
+  { id: 'a3', day: '2026-10-05', from: '2025-10-05', to: '2026-10-05', question: '', text: 'Коротко: год ровный.' },
+]
+const setAnswers = (isPut) => `new Promise((resolve, reject) => {
+  const open = indexedDB.open(${JSON.stringify(config.dbName)});
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction(['answers', 'settings'], 'readwrite');
+    const answers = tx.objectStore('answers');
+    for (const each of ${JSON.stringify(ANSWERS)}) {
+      if (${isPut}) answers.put({ ...each, updatedAt: ${JSON.stringify(NOW)}, apps: null });
+      else answers.delete(each.id);
+    }
+    if (${isPut}) tx.objectStore('settings').put({ key: 'askLast', value: ${JSON.stringify(ASK_LAST)} });
+    else tx.objectStore('settings').delete('askLast');
+    tx.oncomplete = () => { open.result.close(); resolve(true); };
+    tx.onerror = () => reject(tx.error);
+  };
+})`
+
 /** «Сохранить» в форме связки, когда база не пишет: место кончилось. Имя поправлено: без правки писать нечего (Р-60). */
 const SAVE_REFUSED = `
   set(document.querySelector('input[name=bundleName]'), 'Прогулки у воды и льда');
@@ -438,7 +484,8 @@ const UNREAD_CHANGES = `
  * Такой экран открывается перезапуском: прочитанное за запуск не повторяется.
  * `dark` — в тёмной теме; `noPlans` — у свежих приложений планов нет (Р-55);
  * `errors` — приложения прислали ошибки (Р-58); `bundle` — в базе есть связка,
- * тоже перезапуском.
+ * тоже перезапуском; `answers` — сохранённые итоги ИИ и последний отданный
+ * файл (Р-61), так же.
  */
 const SCREENS = [
   { name: 'line-empty', hash: '/', ready: `document.querySelector('.stub')` },
@@ -530,6 +577,32 @@ const SCREENS = [
     opened: `${says('список устарел')} && byText('button', 'Телеграм-бот').getAttribute('aria-expanded') === 'false'`,
   },
   { name: 'ask', hash: askHref('year'), apps: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('снято: внутри деньги')}` },
+  // «Итоги ИИ» (Р-61): пусто — поля раскрыты; список; поля с причинами; один ответ. Вход — с «Спросить ИИ».
+  { name: 'answers-empty', hash: ANSWERS_PATH, apps: true, ready: `document.querySelector('.answers .stub') && document.querySelector('[name=answer-day]')` },
+  { name: 'answers', hash: ANSWERS_PATH, apps: true, answers: true, ready: `document.querySelectorAll('.answers__item').length === 3 && ${says('К файлу от')}` },
+  {
+    name: 'answers-form',
+    hash: ANSWERS_PATH,
+    apps: true,
+    answers: true,
+    ready: says('К файлу от'),
+    then: `
+      byText('button', 'Поправить').click();
+      set(document.querySelector('[name=answer-text]'), ${JSON.stringify(ANSWER_TEXT)});
+      setTimeout(() => { set(document.querySelector('[name=answer-from]'), '2026-12-17'); set(document.querySelector('[name=answer-day]'), '2026-12-18'); }, 100);
+      setTimeout(() => byText('button', 'Сохранить').click(), 200);
+    `,
+    opened: `${says('Начало позже конца')} && ${says('ещё не наступил')}`,
+    // Набранное иначе спросит при уходе на следующий экран.
+    after: `
+      set(document.querySelector('[name=answer-text]'), '');
+      set(document.querySelector('[name=answer-from]'), ${JSON.stringify(ASK_LAST.from)});
+      set(document.querySelector('[name=answer-day]'), ${JSON.stringify(ASK_LAST.day)});
+    `,
+  },
+  { name: 'answers-open', hash: answerHref('a1'), apps: true, answers: true, ready: `document.querySelector('.answers__text')` },
+  { name: 'answers-dark', hash: ANSWERS_PATH, apps: true, answers: true, dark: true, ready: `document.querySelectorAll('.answers__item').length === 3` },
+  { name: 'ask-answers', hash: askHref('quarter'), apps: true, answers: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('Итоги ИИ · 3')}` },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
   { name: 'last-week', hash: now('lastWeek'), apps: true, stale: true, ready: `${PERIOD_READY} && ${says('а посчитана не до конца — открой')}` },
   { name: 'last-month', hash: now('lastMonth'), apps: true, stale: true, ready: `${PERIOD_READY} && ${says('а данные только по')}` },
@@ -770,8 +843,8 @@ function measure(width) {
       outside.add(el)
     }
 
-    // «Спросить ИИ» — кнопки и чипы, выпадающие списки, строки блоков и «Как было», шаги «Экрана периода», планы и узлы «Линии» — под палец, не ниже 44 px.
-    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .field select, .metric__link, .past .switch__btn, .period-view .btn, .line__plan, .line__past, .line-view .btn, .line-view .fold__btn')) {
+    // «Спросить ИИ» — кнопки и чипы, «Итоги ИИ» — кнопки, поля и строки списка, выпадающие списки, строки блоков и «Как было», шаги «Экрана периода», планы и узлы «Линии» — под палец, не ниже 44 px.
+    if (box.height < 44 && el.matches('.ask .btn, .ask .chip, .answers .btn, .answers .field input, .answers .field textarea, .answers__item,.field select, .metric__link, .past .switch__btn, .period-view .btn, .line__plan, .line__past, .line-view .btn, .line-view .fold__btn')) {
       found.push({ what: 'ниже 44 px', element: name(el), over: Math.ceil(44 - box.height) })
     }
 
@@ -859,6 +932,9 @@ let isHistorySpoiled = false
 /** Связка для снимка формы — в базе. */
 let isBundlePut = false
 
+/** Выдуманные итоги ИИ — в базе. */
+let areAnswersPut = false
+
 async function show(screen) {
   setHistoryMode(screen.history)
   setPlans(screen.noPlans === true)
@@ -872,7 +948,12 @@ async function show(screen) {
     isBundlePut = !isBundlePut
     await run(setBundle(isBundlePut))
   }
-  if (screen.history || isHistorySpoiled || isBundleMoved) await send('Page.reload')
+  const areAnswersMoved = areAnswersPut !== (screen.answers === true)
+  if (areAnswersMoved) {
+    areAnswersPut = !areAnswersPut
+    await run(setAnswers(areAnswersPut))
+  }
+  if (screen.history || isHistorySpoiled || isBundleMoved || areAnswersMoved) await send('Page.reload')
   isHistorySpoiled = screen.history !== undefined
   await sleep(500)
   let opened = await waitFor(screen.ready)

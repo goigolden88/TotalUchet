@@ -37,7 +37,7 @@ import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { LIST_FILE, parseBotList } from '../src/bot/list.ts'
 import { DEFAULT_LAST_DAY, LAST_DAYS, lastDayHint } from '../src/bot/schedule.ts'
 import { copyFileName, OWN_NOT_SET } from '../src/reading/copy.ts'
-import { askHref, askYear, spanLabel } from '../src/ask/span.ts'
+import { ANSWERS_PATH, askHref, askYear, spanLabel } from '../src/ask/span.ts'
 import { config } from '../src/app/config.ts'
 import { CHANGES } from '../src/changes.ts'
 import { askFileName } from '../src/shared/core/ask.ts'
@@ -2434,6 +2434,172 @@ async function twoWindowsScenario() {
   await close()
 }
 
+/**
+ * «Итоги ИИ» (Р-61): отдал файл — сохранил ответ — нашёл, открыл, удалил.
+ * Повтор не задваивается, разметка видна буквами и ничего не исполняет,
+ * набранное держит уход, стёртое стёрто и в базе; 320 px — без прокрутки вбок.
+ * Выбор приложений — какой оставил `askAiScenario`: «Полка» снята, «Кошелёк» включён.
+ */
+async function answersScenario() {
+  const TEXT = [
+    '# **Мой год** — итог',
+    '',
+    '<script>window.hacked = 1</script>',
+    '<img src="x" onerror="window.hacked = 2">',
+    '| Месяц | Выходы | Книги | Минуты | Заметка о месяце |',
+    `Подробно: https://example.org/${'a'.repeat(300)}`,
+  ].join('\n')
+  const hash = () => run('location.hash')
+  const asked = () => run(`Boolean(document.querySelector('dialog.leave[open]'))`)
+  const button = async (label) => {
+    await act(`byText('button', ${JSON.stringify(label)}).click();`)
+    await sleep(500)
+  }
+  const back = async () => {
+    await run('history.back()')
+    await sleep(700)
+  }
+  const type = async (name, text) => {
+    await act(`set(document.querySelector('[name="${name}"]'), ${JSON.stringify(text)});`)
+    await sleep(200)
+  }
+  const value = (name) => run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+  const records = () => inStore('answers', 'store.getAll()')
+  const last = async () => (await inStore('settings', `store.get('askLast')`))?.value ?? null
+  const items = () => run(`document.querySelectorAll('.answers__item').length`)
+  const clipboard = (works) => run(`navigator.clipboard.writeText = (text) => { window.copied = text; return ${works} ? Promise.resolve() : Promise.reject(new Error('нельзя')) }; true`)
+  /** Файл в поле — как выбранный человеком. */
+  const pickFile = async (name, bytes) => {
+    await run(`(() => {
+      const input = document.querySelector('.answers input[type=file]');
+      const chosen = new DataTransfer();
+      chosen.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})], ${JSON.stringify(name)}));
+      input.files = chosen.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`)
+    await sleep(400)
+  }
+
+  // ── Файл отдан — период, вопрос и прочитанные приложения помнит устройство.
+  await inStore('settings', `store.delete('askLast')`)
+  await go(askHref('year'))
+  await waitFor(`[...document.querySelectorAll('.ask button')].find((el) => el.textContent === 'Скопировать')?.disabled === false`)
+  check('«Спросить ИИ»: итогов нет — ссылки на них нет', !has(await screen(), 'Итоги ИИ'))
+  await clipboard(false)
+  await button('Скопировать')
+  check('буфер не дался — о файле не помнится', (await last()) === null)
+  await clipboard(true)
+  await button('Скопировать')
+  const given = await last()
+  const names = new Map((await inStore('apps', 'store.getAll()')).map((app) => [app.id, app.name]))
+  const apps = (given?.apps ?? []).map((id) => names.get(id)).sort().join(', ')
+  check('скопировал — помнятся период, вопрос и прочитанные приложения', given?.from === `${ASK_YEAR}-01-01` && given.to === `${ASK_YEAR}-12-31` && given.day === DAY && given.question === 'Итог года' && apps === 'Грядка, Кошелёк', `${JSON.stringify(given)}: ${apps}`)
+
+  await act(`byText('.ask a', 'Сохранить ответ ИИ').click();`)
+  await sleep(700)
+  const form = await screen()
+  check('«Сохранить ответ ИИ» — на экран итогов, период и вопрос подставлены', (await hash()) === `#${ANSWERS_PATH}` && has(form, `01.01–31.12.${ASK_YEAR}`) && has(form, '«Итог года»') && (await value('answer-day')) === null, line(form, 'К файлу'))
+  check('итогов нет — «Пока ни одного»; пустое не сохранить', has(form, 'Пока ни одного') && (await act(`return byText('button', 'Сохранить').disabled;`)) === true)
+  await type('answer-text', '  \n ')
+  check('одни пробелы — «Сохранить» неактивна', (await act(`return byText('button', 'Сохранить').disabled;`)) === true)
+
+  // ── Набранное держит уход; записанное — нет.
+  await type('answer-text', TEXT)
+  await back()
+  check('«Назад» с вставленным ответом — вопрос', (await asked()) === true)
+  await act(`byText('dialog.leave button', 'Остаться').click();`)
+  await sleep(700)
+  check('«Остаться» — вставленное на месте', (await value('answer-text')) === TEXT && (await hash()) === `#${ANSWERS_PATH}`)
+  await run(`window.realPut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = () => { throw new DOMException('места нет', 'QuotaExceededError') }; true`)
+  await button('Сохранить')
+  check('не записалось — сказано в форме, вставленное на месте', has(await act(`return document.querySelector('.answers form .error')?.innerText ?? '';`), 'не записалось') && (await value('answer-text')) === TEXT)
+  await run(`IDBObjectStore.prototype.put = window.realPut; true`)
+  await act(`byText('button', 'Сохранить').click(); byText('button', 'Сохранить').click();`)
+  await sleep(700)
+  let lying = await records()
+  check('двойной тап — одна запись, текст как вставлен', lying.length === 1 && lying[0].text === TEXT && lying[0].id === (await blobSha(TEXT)) && lying[0].question === 'Итог года' && lying[0].apps?.length === 2, `записей: ${lying.length}`)
+  const shown = await act(`return document.querySelector('.answers__item')?.innerText ?? '';`)
+  check('список: день, период, вопрос и начало без знаков разметки', (await items()) === 1 && has(shown, `за 01.01–31.12.${ASK_YEAR}`) && has(shown, 'Итог года') && has(shown, 'Мой год — итог') && !shown.includes('*'), shown.replace(/\n/g, ' | '))
+  check('после «Сохранить» форма пуста', (await value('answer-text')) === '')
+
+  await type('answer-text', `\n${TEXT}\n`)
+  await button('Сохранить')
+  const said = await act(`return document.querySelector('.answers form [role=status]')?.innerText ?? '';`)
+  check('повтор — «уже сохранён», второй записи нет', has(said, 'Этот ответ уже сохранён') && (await records()).length === 1, said)
+
+  // ── Открыть: разметка видна буквами и ничего не исполнила.
+  await act(`document.querySelector('.answers form [role=status] a').click();`)
+  await sleep(700)
+  const text = await run(`document.querySelector('.answers__text')?.textContent ?? null`)
+  const inside = await run(`document.querySelector('.answers__text')?.childElementCount`)
+  check('ссылка на сохранённый открывает его без вопроса; разметка — буквами, ничего не исполнено', (await asked()) === false && text === TEXT && inside === 0 && (await run('window.hacked ?? null')) === null, `элементов внутри: ${inside}`)
+  await clipboard(true)
+  await button('Скопировать')
+  check('«Скопировать» — ровно сохранённое', (await run('window.copied')) === TEXT)
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  const sideways = `document.documentElement.scrollWidth - document.documentElement.clientWidth`
+  const overItem = await run(sideways)
+  await back()
+  check('«Назад» — к списку', (await hash()) === `#${ANSWERS_PATH}` && (await items()) === 1, String(await hash()))
+  const overList = await run(sideways)
+  await button('Поправить')
+  const overForm = await run(sideways)
+  check('320 px: ответ, список и раскрытая форма — прокрутки вбок нет', overItem === 0 && overList === 0 && overForm === 0, `лишних px: ${overItem}, ${overList}, ${overForm}`)
+  await send('Emulation.clearDeviceMetricsOverride')
+
+  // ── Поля: подставленное — не набранное, поправленное — набранное; причина у поля.
+  await back()
+  check('одни подставленные поля — «Назад» без вопроса', (await asked()) === false && (await hash()) !== `#${ANSWERS_PATH}`, String(await hash()))
+  await go(ANSWERS_PATH)
+  await button('Это ответ на другой файл')
+  check('«Это ответ на другой файл» — сегодня, 30 дней, вопрос пуст', (await value('answer-day')) === DAY && (await value('answer-from')) === addDays(DAY, -29) && (await value('answer-to')) === DAY && (await value('answer-question')) === '')
+  const LONG = 'я'.repeat(100_000)
+  await type('answer-text', LONG)
+  await type('answer-from', addDays(DAY, 1))
+  await button('Сохранить')
+  check('«С» позже «По» — причина у поля, не записано', has(await screen(), 'Начало позже конца') && (await records()).length === 1)
+  await type('answer-from', addDays(DAY, -6))
+  await type('answer-question', 'Как я читал на неделе?')
+  await button('Сохранить')
+  await send('Page.reload')
+  await waitFor(`document.querySelectorAll('.answers__item').length === 2`)
+  await act(`[...document.querySelectorAll('.answers__item')].find((el) => el.innerText.includes('на неделе')).click();`)
+  await sleep(700)
+  lying = await records()
+  const long = lying.find((each) => each.text === LONG)
+  check('100 000 знаков сохраняются, переживают перезагрузку и открываются', long?.apps === null && (await run(`document.querySelector('.answers__text')?.textContent.length`)) === LONG.length)
+
+  // ── Удаление: запись есть, текста в ней нет.
+  await run('window.confirm = () => true')
+  await button('Удалить')
+  await waitFor(`document.querySelectorAll('.answers__item').length === 1`)
+  const grave = (await records()).find((each) => each.id === long?.id)
+  check('удалил — в списке нет, в базе текст, вопрос и приложения стёрты', (await items()) === 1 && grave?.deleted === true && grave.text === '' && grave.question === '' && grave.apps === null)
+  await go(`${ANSWERS_PATH}?id=${long?.id}`)
+  check('удалённый по ссылке — «Этого итога здесь нет»', has(await screen(), 'Этого итога здесь нет'))
+  await act(`byText('a', 'Все итоги ИИ').click();`)
+  await sleep(500)
+
+  // ── Файл: windows-1251, не текст, замена вставленного — с вопросом.
+  await pickFile('ответ.txt', [0xc8, 0xf2, 0xee, 0xe3])
+  check('файл в windows-1251 прочитан в поле', (await value('answer-text')) === 'Итог', String(await value('answer-text')))
+  await run('window.confirm = () => false')
+  await pickFile('ответ.txt', [0x41, 0x42])
+  check('в поле уже есть текст, замену отклонил — текст прежний', (await value('answer-text')) === 'Итог')
+  await pickFile('картинка.txt', [0x41, 0, 0x42])
+  check('нулевой знак — «Это не текст», поле прежнее', has(await screen(), 'Это не текст') && (await value('answer-text')) === 'Итог')
+  await type('answer-text', '')
+
+  // ── Другие входы: «Спросить ИИ» и «Линия»; самих итогов на «Линии» нет.
+  await go(askHref('month'))
+  await waitFor(`document.querySelector('.ask')?.innerText.includes('Итоги ИИ · 1')`)
+  check('«Спросить ИИ»: ссылка «Итоги ИИ · 1»', has(await screen(), 'Итоги ИИ · 1'))
+  await go('/')
+  await waitFor(LINE_READY)
+  const block = await act(`return fold('Спросить ИИ')?.innerText ?? '';`)
+  check('«Линия»: в «Спросить ИИ» — «Итоги ИИ»; самого ответа нет', has(block, 'Итоги ИИ') && !has(await screen(), 'Мой год — итог'), block.replace(/\n/g, ' '))
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
 /*
@@ -2556,7 +2722,7 @@ const PARTS = {
   // `unsavedScenario` правит приложения, связку и название и сам возвращает их как были.
   // `twoWindowsScenario` убирает приложения одно за другим — последним.
   forms: [seedBundle, unsavedScenario, keptScenario, twoWindowsScenario],
-  back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario],
+  back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario, answersScenario],
 }
 
 // Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который

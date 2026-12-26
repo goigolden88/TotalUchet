@@ -57,7 +57,7 @@ function AnswerList({ answers, last }: { answers: readonly Answer[]; last: AskLa
     <div className="answers">
       <header className="screen-head">
         <h1>Итоги ИИ</h1>
-        <p className="muted">Ответы ИИ на твои записи — на всех твоих устройствах.</p>
+        <p className="muted">Ответы ИИ, которые ты сохранил. Открываются и без сети.</p>
       </header>
 
       <Fold id="answers:new" title="Сохранить ответ ИИ">
@@ -171,7 +171,8 @@ function AnswerForm({ last }: { last: AskLast | null }) {
       disabled: busy,
       onChange: (event: { target: { value: string } }) => {
         changed()
-        setEdits({ ...edits, [key]: event.target.value })
+        const { value } = event.target
+        setEdits((before) => ({ ...before, [key]: value }))
       },
     }
   }
@@ -179,6 +180,8 @@ function AnswerForm({ last }: { last: AskLast | null }) {
   return (
     <form
       className="form"
+      // Причину у поля пишем сами: своё окошко браузер показал бы вместо неё.
+      noValidate
       onSubmit={(event) => {
         event.preventDefault()
         void save()
