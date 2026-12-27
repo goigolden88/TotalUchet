@@ -19,6 +19,13 @@ export const DEFAULT_SPAN: FamilySpan = 'month'
 /** Маршрут экрана: постоянный — на него ведёт «Линия». */
 export const ASK_PATH = '/ai'
 
+/** Маршрут «Итогов ИИ» (Р-61): список; `?id=` — один ответ. */
+export const ANSWERS_PATH = `${ASK_PATH}/answers`
+
+export function answerHref(id: string): string {
+  return `${ANSWERS_PATH}?id=${encodeURIComponent(id)}`
+}
+
 export function askHref(span: FamilySpan): string {
   return `${ASK_PATH}?span=${span}`
 }

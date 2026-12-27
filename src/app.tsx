@@ -5,7 +5,8 @@ import { today } from './shared/core/dates.ts'
 import type { Sync } from './shared/core/sync.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout } from './shared/ui/Layout.tsx'
-import { ASK_PATH } from './ask/span.ts'
+import { ANSWERS_PATH, ASK_PATH } from './ask/span.ts'
+import { Answers } from './screens/Answers.tsx'
 import { Ask } from './screens/Ask.tsx'
 import { Family } from './screens/Family.tsx'
 import { Help } from './screens/Help.tsx'
@@ -62,6 +63,7 @@ export function App() {
               <Route path="settings" element={<Settings />} />
               <Route path="help" element={<Help />} />
               <Route path={ASK_PATH} element={<Ask />} />
+              <Route path={ANSWERS_PATH} element={<Answers />} />
               <Route path={PAST_PATH} element={<Past />} />
               <Route path={PERIOD_PATH} element={<Period />} />
               {/* Незнакомый адрес — на главный, а не в пустоту. */}

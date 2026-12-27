@@ -7,7 +7,7 @@ import { checkConfig } from '../shared/core/model.ts'
 import { buildSummary } from '../shared/core/summary.ts'
 import { shelfSummary } from '../shared/testing/shelf.ts'
 import { config } from './config.ts'
-import { SCHEMA_VERSION, seenId, type App, type Bundle, type Seen } from './model.ts'
+import { SCHEMA_VERSION, seenId, type Answer, type App, type Bundle, type Seen } from './model.ts'
 
 /**
  * Конфиг «Тотального Учёта» для ядра. Механику ядра проверяют его тесты;
@@ -56,19 +56,22 @@ describe('конфиг — по Архитектуре', () => {
     expect(config.dbName).toBe('totaluchet')
   })
 
-  it('версия схемы 2; хранилища версии 1 — apps и seen, заморожены (Я-08)', () => {
-    expect(SCHEMA_VERSION).toBe(2)
-    expect(config.schemaVersion).toBe(2)
-    expect([...config.stores]).toEqual(['apps', 'seen', 'bundles'])
+  it('версия схемы 3; хранилища версии 1 — apps и seen, заморожены (Я-08)', () => {
+    expect(SCHEMA_VERSION).toBe(3)
+    expect(config.schemaVersion).toBe(3)
+    expect([...config.stores]).toEqual(['apps', 'seen', 'bundles', 'answers'])
     expect([...config.v1Stores]).toEqual(['apps', 'seen'])
   })
 
-  it('миграция на 2 — одна, добавляющая: заводит bundles (Р-18)', () => {
-    expect(config.migrations.map((step) => [step.to, step.additive])).toEqual([[2, true]])
+  it('шагов два, оба только добавляют: bundles (Р-18) и answers (Р-61)', () => {
+    expect(config.migrations.map((step) => [step.to, step.additive])).toEqual([
+      [2, true],
+      [3, true],
+    ])
   })
 
   it('индекс — seen по app', () => {
-    expect(config.indexes).toEqual({ apps: [], seen: ['app'], bundles: [] })
+    expect(config.indexes).toEqual({ apps: [], seen: ['app'], bundles: [], answers: [] })
   })
 
   it('места — apps.json одним файлом, seen/ГГГГ-ММ.json по дню расчёта', () => {
@@ -86,6 +89,15 @@ describe('конфиг — по Архитектуре', () => {
   it('место связок — bundles.json одним файлом (Р-18)', () => {
     expect(config.places.bundles).toEqual({ split: 'none', path: 'bundles.json' })
     expect(layout.storeOf('bundles.json')).toBe('bundles')
+  })
+
+  it('место итогов ИИ — answers/ГГГГ-ММ.json по дню файла (Р-61)', () => {
+    const place = config.places.answers
+    expect(place.split).toBe('month')
+    if (place.split === 'none') return
+    expect(place.dir).toBe('answers')
+    expect(place.dateOf(answer('x', '2026-12-26'))).toBe('2026-12-26')
+    expect(layout.storeOf('answers/2026-12.json')).toBe('answers')
   })
 
   it('своего среза нет, импорта нет — заглушки (Я-23)', () => {
@@ -118,36 +130,61 @@ function bundle(id: string, rows: Bundle['rows']): Bundle {
   return { id, updatedAt: AT, name: `Связка ${id}`, order: 1, rows }
 }
 
-describe('схема 2 — путь установленной копии (Р-18)', () => {
-  it('база версии 1 с записями доезжает до 2: записи целы, связки пишутся', async () => {
+function answer(id: string, day: string): Answer {
+  return { id, updatedAt: AT, day, from: '2026-11-27', to: day, question: '', text: 'Выдуманный ответ', apps: null }
+}
+
+describe('схема 3 — путь установленной копии (Р-18, Р-61)', () => {
+  it('база версии 1 с записями доезжает целой, связки и итоги пишутся', async () => {
     const skipped = await db.createLegacyBase(1, { apps: [app('a', 1)], seen: [seen('a', '2026-09-21')] })
     expect(skipped).toEqual([])
 
     await db.ready()
-    expect(await db.meta.get('schemaVersion')).toBe(2)
-    expect((await db.get('apps', 'a'))?.name).toBe('Приложение 1')
-    expect(await db.get('seen', 'a:2026-09-21')).toBeDefined()
+    expect(await db.meta.get('schemaVersion')).toBe(3)
+    expect(await db.get('apps', 'a')).toEqual(app('a', 1))
+    expect(await db.get('seen', 'a:2026-09-21')).toEqual(seen('a', '2026-09-21'))
 
     await db.put('bundles', bundle('b1', [{ app: 'a', key: 'shelf.read' }]))
     expect((await db.get('bundles', 'b1'))?.rows).toEqual([{ app: 'a', key: 'shelf.read' }])
+    await db.put('answers', answer('x', '2026-12-26'))
+    expect(await db.count('answers')).toBe(1)
   })
 
-  it('свежая база проходит тот же шаг — хранилище связок есть', async () => {
+  it('база версии 2 доезжает целой: записи — те же, вместе со временем', async () => {
+    const records = { apps: [app('a', 1)], seen: [seen('a', '2026-09-21')], bundles: [bundle('b1', [{ app: 'a', key: 'shelf.read' }])] }
+    expect(await db.createLegacyBase(2, records)).toEqual([])
+
+    await db.ready()
+    expect(await db.meta.get('schemaVersion')).toBe(3)
+    expect(await db.getAll('apps')).toEqual(records.apps)
+    expect(await db.getAll('seen')).toEqual(records.seen)
+    expect(await db.getAll('bundles')).toEqual(records.bundles)
+    expect(await db.getAll('answers')).toEqual([])
+  })
+
+  it('свежая база проходит те же шаги — оба хранилища есть, у итогов — индекс времени', async () => {
     await db.ready()
     await db.put('bundles', bundle('b1', []))
     expect(await db.count('bundles')).toBe(1)
+    const { updatedAt } = await db.put('answers', answer('x', '2026-12-26'))
+    expect(await db.getByIndex('answers', 'updatedAt', updatedAt)).toHaveLength(1)
   })
 
-  it('файл-копия версии 1 принимается: шаг только добавляет', () => {
+  it('файл-копия версий 1 и 2 принимается: шаги только добавляют', async () => {
     expect(() => db.checkSnapshotVersion(1)).not.toThrow()
+    const old = JSON.stringify({ app: 'totaluchet', schemaVersion: 2, exportedAt: AT, data: { apps: [app('a', 1)], seen: [], bundles: [] } })
+    expect(await db.importAll(db.parseSnapshot(old))).toBe(1)
+    expect(await db.getAll('answers')).toEqual([])
   })
 
-  it('связки едут файлом-копией вместе с приложениями', async () => {
+  it('связки и итоги ИИ едут файлом-копией вместе с приложениями', async () => {
     await db.put('apps', app('a', 1))
     await db.put('bundles', bundle('b1', [{ app: 'a', key: 'shelf.read' }]))
+    await db.put('answers', answer('x', '2026-12-26'))
     const snapshot = await db.exportAll()
-    expect(snapshot.schemaVersion).toBe(2)
+    expect(snapshot.schemaVersion).toBe(3)
     expect(snapshot.data.bundles.map((record) => record.id)).toEqual(['b1'])
     expect(snapshot.data.apps.map((record) => record.id)).toEqual(['a'])
+    expect(snapshot.data.answers.map((record) => record.text)).toEqual(['Выдуманный ответ'])
   })
 })
