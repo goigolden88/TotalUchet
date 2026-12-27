@@ -37,6 +37,7 @@ import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { LIST_FILE, parseBotList } from '../src/bot/list.ts'
 import { DEFAULT_LAST_DAY, LAST_DAYS, lastDayHint } from '../src/bot/schedule.ts'
 import { copyFileName, OWN_NOT_SET } from '../src/reading/copy.ts'
+import { MEMORY_END, MEMORY_START } from '../src/ask/answers.ts'
 import { ANSWERS_PATH, askHref, askYear, spanLabel } from '../src/ask/span.ts'
 import { config } from '../src/app/config.ts'
 import { CHANGES } from '../src/changes.ts'
@@ -323,6 +324,7 @@ const BED = 'someone/bed-data'
 const TYPO = 'someone/typo-data'
 const POND = 'someone/pond-data'
 const WALLET = 'someone/wallet-data'
+const OWN = 'someone/own-data'
 
 const DAY = today()
 
@@ -459,6 +461,13 @@ const repos = {
   [BED]: { files: { 'meta.json': '{"app":"bed","schemaVersion":1}\n' } },
   [POND]: pond,
   [WALLET]: { files: WALLET_FILES },
+  // Репозиторий данных самого «Учёта» (Р-62): внутри — чужой итог целиком.
+  [OWN]: {
+    files: {
+      'meta.json': `{"app":"${config.dbName}","schemaVersion":3}\n`,
+      [`answers/${ASK_YEAR}-05.json`]: recordsFile({ id: 'own1', day: `${ASK_YEAR}-05-05`, text: 'чужой итог' }),
+    },
+  },
   [GROVE]: dividedFiles('grove', GROVE_DAY, () => [row('grove.walks', 'Прогулки по роще', count(3))]),
   [BROOK]: dividedFiles('brook', DAY, (period) => BROOK_ROWS[period.grain]),
 }
@@ -2600,6 +2609,95 @@ async function answersScenario() {
   check('«Линия»: в «Спросить ИИ» — «Итоги ИИ»; самого ответа нет', has(block, 'Итоги ИИ') && !has(await screen(), 'Мой год — итог'), block.replace(/\n/g, ' '))
 }
 
+/**
+ * Второй вопрос опирается на прошлый итог (Р-62): память из сохранённого
+ * ответа идёт в файл сама, чип снимается рукой и вместе с приложением, которое
+ * в итоге было; сам «Учёт», вписанный в «Семью», в файл не попадает.
+ * Приложения — какими их оставил `answersScenario`: «Полка» снята, «Кошелёк»
+ * включён; его же ответ без блока памяти лежит в базе.
+ */
+async function askAgainScenario() {
+  const PAST = 'Прошлый итог'
+  const REMEMBERED = 'Читал чаще всего в мае.'
+  const REPLY = ['# Разбор', 'Длинный разбор, которому в следующем файле не место.', '', `**${MEMORY_START}**`, REMEMBERED, '## Полка', MEMORY_END].join('\n')
+  const COPY = `[...document.querySelectorAll('.ask button')].find((el) => el.textContent === 'Скопировать')`
+  const text = () => run(`document.querySelector('.ask pre.prompt')?.textContent ?? ''`)
+  const isOn = () => act(`return byText('button.chip', ${JSON.stringify(PAST)})?.getAttribute('aria-pressed') ?? null;`)
+  const press = async (name) => {
+    await act(`byText('button.chip', ${JSON.stringify(name)}).click();`)
+    await sleep(300)
+    await waitFor(`!document.querySelector('.ask').innerText.includes('Читаю:')`)
+  }
+  const open = async () => {
+    await go(askHref('year'))
+    await waitFor(`${COPY}?.disabled === false`)
+    await act(`const show = byText('button', 'Показать текст'); if (show.getAttribute('aria-expanded') === 'false') show.click();`)
+    await sleep(300)
+  }
+  const remembers = (value) => value.includes(`> ${REMEMBERED}`)
+
+  // ── Ответ без блока памяти — целиком; файл отдан и вместе с ним состав прошлого.
+  await open()
+  check('прошлый итог без памяти — «весь ответ», чип включён сам', (await isOn()) === 'true' && has(await screen(), 'весь ответ,') && (await text()).includes('> # **Мой год** — итог'), line(await screen(), 'весь ответ'))
+  await run(`navigator.clipboard.writeText = () => Promise.resolve(); true`)
+  await act(`byText('.ask button', 'Скопировать').click();`)
+  await sleep(500)
+  await go(ANSWERS_PATH)
+  await act(`set(document.querySelector('[name="answer-text"]'), ${JSON.stringify(REPLY)});`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить').click();`)
+  await sleep(700)
+
+  // ── Второй вопрос: идёт память последнего, а не весь ответ и не прежний.
+  await open()
+  const again = await text()
+  const said = await screen()
+  check('прошлый итог приложен сам: память, а не весь ответ', (await isOn()) === 'true' && remembers(again) && !again.includes('Длинный разбор') && !again.includes('Мой год** — итог'), `знаков: ${again.length}`)
+  check('рядом с чипом — день, период и сколько знаков памяти', has(said, `от ${shortDate(DAY)}.${DAY.slice(0, 4)}, за 01.01–31.12.${ASK_YEAR} · память, `), line(said, '· память'))
+  check('просьба о памяти — под вопросом, до первой черты; заголовок внутри итога — цитатой', again.split('\n---\n')[0].includes(MEMORY_START) && again.includes('\n> ## Полка\n') && !again.includes('\n## Полка\n'))
+
+  await press(PAST)
+  const without = await text()
+  check('снял чип — в файле о прошлом итоге ни слова', (await isOn()) === 'false' && without !== '' && !without.includes(PAST) && !without.includes(REMEMBERED))
+  await press('Полка')
+  check('снятый руками не возвращается от нажатий на приложения', (await isOn()) === 'false' && (await text()).includes('Яблоко') && !(await text()).includes(PAST))
+
+  // ── Экран открыт заново: решает состав.
+  await go('/')
+  await open()
+  check('экран открыт заново — чип снова включён', (await isOn()) === 'true' && remembers(await text()))
+  await press('Кошелёк')
+  const reason = line(await screen(), `«${PAST}» снят`)
+  check('снял приложение из прошлого итога — чип снят и сказано почему', (await isOn()) === 'false' && has(reason, 'в нём есть «Кошелёк»') && !(await text()).includes(PAST), reason)
+  await press(PAST)
+  check('включил руками — прошлый итог в файле, причины на экране нет', (await isOn()) === 'true' && remembers(await text()) && !has(await screen(), `«${PAST}» снят`))
+  await press('Грядка')
+  check('снял ещё одно приложение — включённый руками решается заново', (await isOn()) === 'false' && !(await text()).includes(PAST))
+  await press('Грядка')
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  const over = await run(`document.documentElement.scrollWidth - document.documentElement.clientWidth`)
+  const height = await act(`return byText('button.chip', ${JSON.stringify(PAST)}).getBoundingClientRect().height;`)
+  check('320 px: с чипом и причиной прокрутки вбок нет, чип под палец', over === 0 && height >= 44, `лишних px: ${over}, высота ${height}`)
+  await send('Emulation.clearDeviceMetricsOverride')
+
+  // ── «Учёт» в «Семье», когда-то включённый руками: качается один `meta.json`.
+  await go('/family')
+  await addApp('Сам Учёт', OWN, 'https://example.org/own/')
+  const ownId = (await inStore('apps', 'store.getAll()')).find((app) => app.name === 'Сам Учёт')?.id
+  const choice = (await inStore('settings', `store.get('askApps')`))?.value
+  await inStore('settings', `store.put(${JSON.stringify({ key: 'askApps', value: { on: [...choice.on, ownId], off: choice.off } })})`)
+  await go(askHref('year'))
+  github.paths.length = 0
+  await send('Page.reload')
+  await sleep(1500)
+  await waitFor(`${COPY}?.disabled === false`)
+  const blobs = github.paths.filter((path) => path.startsWith(`${OWN}/git/blobs/`)).length
+  const file = await text()
+  check('сам «Учёт» в файл не входит: ни чипа, ни строки, ни записей', file !== '' && !file.includes('Сам Учёт') && !file.includes('чужой итог') && !has(await screen(), 'Сам Учёт'), line(await screen(), 'Сам Учёт'))
+  check('у самого «Учёта» скачан только meta.json', blobs === 1, `файлов: ${blobs}`)
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
 /*
@@ -2722,7 +2820,7 @@ const PARTS = {
   // `unsavedScenario` правит приложения, связку и название и сам возвращает их как были.
   // `twoWindowsScenario` убирает приложения одно за другим — последним.
   forms: [seedBundle, unsavedScenario, keptScenario, twoWindowsScenario],
-  back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario, answersScenario],
+  back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario, answersScenario, askAgainScenario],
 }
 
 // Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который

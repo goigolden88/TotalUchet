@@ -245,7 +245,7 @@ export function Ask() {
                   </button>
                   <span className="muted">{pastLine(past.answer, past.memory)}</span>
                 </div>
-                {pastState.why && <p className="muted">{pastState.why}</p>}
+                {pastState.why && <p className="muted ask__why">{pastState.why}</p>}
               </>
             )}
           </section>

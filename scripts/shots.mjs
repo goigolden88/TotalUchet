@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
 import { config } from '../src/app/config.ts'
+import { MEMORY_END, MEMORY_START } from '../src/ask/answers.ts'
 import { ANSWERS_PATH, answerHref, askHref } from '../src/ask/span.ts'
 import { fakeGitHub } from '../src/reading/fakeGitHub.ts'
 import { addDays, addMonths, monthOf } from '../src/shared/core/dates.ts'
@@ -385,6 +386,10 @@ const ANSWER_TEXT = [
   '',
   '- Прогулок больше всего в августе — **14**.',
   `- Подробнее: https://example.org/${'pond-'.repeat(20)}`,
+  '',
+  MEMORY_START,
+  'Прогулок больше всего в августе — 14; чтения больше в октябре — 4 ч 20 мин. Советовал гулять и в будни. Неясно, что было в январе и феврале. Проверить: стало ли прогулок в будни больше.',
+  MEMORY_END,
 ].join('\n')
 const ASK_LAST = { day: DAY, from: '2026-11-17', to: DAY, question: 'Что изменилось', apps: [] }
 const ANSWERS = [
@@ -602,7 +607,17 @@ const SCREENS = [
   },
   { name: 'answers-open', hash: answerHref('a1'), apps: true, answers: true, ready: `document.querySelector('.answers__text')` },
   { name: 'answers-dark', hash: ANSWERS_PATH, apps: true, answers: true, dark: true, ready: `document.querySelectorAll('.answers__item').length === 3` },
-  { name: 'ask-answers', hash: askHref('quarter'), apps: true, answers: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('Итоги ИИ · 3')}` },
+  { name: 'ask-answers', hash: askHref('quarter'), apps: true, answers: true, ready: `document.querySelector('.ask .btn--primary')?.disabled === false && ${says('Итоги ИИ · 3')} && ${says('«Прошлый итог» снят')}` },
+  // Прошлый итог (Р-62): выше — снят сам, состав неизвестен; здесь — включён руками и стоит в тексте.
+  {
+    name: 'ask-past',
+    hash: askHref('quarter'),
+    apps: true,
+    answers: true,
+    ready: `document.querySelector('.ask .btn--primary')?.disabled === false && byText('button', 'Прошлый итог')`,
+    then: `byText('button', 'Прошлый итог').click();`,
+    opened: `byText('button', 'Прошлый итог').getAttribute('aria-pressed') === 'true'`,
+  },
   { name: 'help', hash: '/help', apps: true, ready: `document.querySelector('.help .fold__btn')` },
   { name: 'last-week', hash: now('lastWeek'), apps: true, stale: true, ready: `${PERIOD_READY} && ${says('а посчитана не до конца — открой')}` },
   { name: 'last-month', hash: now('lastMonth'), apps: true, stale: true, ready: `${PERIOD_READY} && ${says('а данные только по')}` },
