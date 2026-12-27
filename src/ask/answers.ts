@@ -1,6 +1,7 @@
 /**
  * «Итоги ИИ» (Р-61): ответ, который человек вставил сам, — проверка формы,
- * начало для списка, запись и удаление. Без React.
+ * начало для списка, запись и удаление. И что из сохранённого идёт в следующий
+ * файл «Спросить ИИ» (Р-62). Без React.
  *
  * Внутри здоровье и деньги: ни ответ, ни вопрос не идут ни в текст ошибки,
  * ни в бота, ни на «Линию».
@@ -27,7 +28,7 @@ export const START_LENGTH = 140
 export const LAST_KEY = 'askLast'
 
 /** Что было в последнем отданном файле «Спросить ИИ»; самого файла здесь нет. */
-export type AskLast = Pick<Answer, 'day' | 'from' | 'to' | 'question'> & { apps: string[] }
+export type AskLast = Pick<Answer, 'day' | 'from' | 'to' | 'question' | 'apps'>
 
 /** Из базы: кривое или пустое — как будто файлов не отдавали. */
 export function lastFrom(value: unknown): AskLast | null {
@@ -35,8 +36,18 @@ export function lastFrom(value: unknown): AskLast | null {
   const { day, from, to, question, apps } = value as Record<string, unknown>
   if (!isDay(day) || !isDay(from) || !isDay(to) || from > to) return null
   if (typeof question !== 'string') return null
-  if (!Array.isArray(apps) || !apps.every((id) => typeof id === 'string')) return null
+  if (apps !== null && !(Array.isArray(apps) && apps.every((id) => typeof id === 'string'))) return null
   return { day, from, to, question, apps }
+}
+
+/**
+ * Чьи записи ушли в файл. С прошлым итогом — и те, что были в нём: иначе
+ * память о снятом приложении через один анализ стала бы «без него». Состав
+ * прошлого неизвестен — неизвестен и этот.
+ */
+export function carriedApps(read: readonly string[], past: Pick<Answer, 'apps'> | null): string[] | null {
+  if (past === null) return [...read]
+  return past.apps === null ? null : [...new Set([...read, ...past.apps])]
 }
 
 function isDay(value: unknown): value is DateStr {
@@ -160,6 +171,135 @@ function cut(text: string, max: number): string {
   // По знакам, а не по половинам: смайлик не режется пополам.
   const all = [...text.slice(0, LINE_LOOK)]
   return all.length <= max ? all.join('') : `${all.slice(0, max - 1).join('').trimEnd()}…`
+}
+
+// ─── Память для следующего анализа (Р-62) ──────────────────────────────────
+
+/** Две строки, между которыми ИИ кладёт память: их просит файл и ищет разбор. */
+export const MEMORY_START = 'ПАМЯТЬ ДЛЯ СЛЕДУЮЩЕГО АНАЛИЗА'
+export const MEMORY_END = 'КОНЕЦ ПАМЯТИ'
+
+/** Сколько знаков памяти просим. */
+export const MEMORY_ASKED = 1500
+
+/** Больше этого из прошлого итога в файл не идёт. */
+export const MEMORY_MAX = 4000
+
+/** Просьба о памяти — под вопросом в каждом файле, и у своего вопроса тоже. */
+export const MEMORY_REQUEST = [
+  'В самом конце ответа, после всего остального, добавь блок обычным текстом — он пойдёт в мой следующий анализ. ' +
+    'Начни и закончи его двумя строками, каждая — отдельно:',
+  MEMORY_START,
+  MEMORY_END,
+  `Между ними, до ${MEMORY_ASKED} знаков: главные выводы с числами и датами; что ты посоветовал; ` +
+    'что осталось неясным или не записано; что проверить в следующий раз. ' +
+    'Есть в этом файле память прошлого анализа — перенеси из неё то, что ещё важно.',
+].join('\n')
+
+/** Что взято из ответа: блок памяти, весь ответ или его начало. `isCut` — дальше обрезано. */
+export type Memory = { kind: 'memory' | 'whole' | 'start'; text: string; isCut: boolean }
+
+/** Последний непустой блок памяти; нет его — весь ответ, а длинный — началом. */
+export function memoryOf(text: string): Memory {
+  const lines = text.split('\n')
+  let end = lines.length
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const mark = markOf(lines[index] ?? '')
+    if (mark === null) continue
+    if (mark === MEMORY_START) {
+      const block = lines.slice(index + 1, end).join('\n').trim()
+      if (/[\p{L}\p{N}]/u.test(block)) return { kind: 'memory', ...startWithin(block) }
+    }
+    end = index
+  }
+  const whole = startWithin(text)
+  return { kind: whole.isCut ? 'start' : 'whole', ...whole }
+}
+
+/** Строка длиннее — точно не граница памяти, сколько бы разметки вокруг ни было. */
+const MARK_LOOK = 200
+
+/** Граница памяти отдельной строкой: регистр и знаки разметки вокруг не мешают. */
+function markOf(line: string): typeof MEMORY_START | typeof MEMORY_END | null {
+  if (line.length > MARK_LOOK) return null
+  const plain = line
+    .replace(/^[\s#*_>`:]+/, '')
+    .replace(/[\s#*_>`:]+$/, '')
+    .replace(/\s+/g, ' ')
+    .toUpperCase()
+  return plain === MEMORY_START || plain === MEMORY_END ? plain : null
+}
+
+/** До `MEMORY_MAX` по границе строки; первая же строка длиннее — по слову. */
+function startWithin(text: string): { text: string; isCut: boolean } {
+  if (text.length <= MEMORY_MAX) return { text, isCut: false }
+  // Знак за пределом виден: строка ровно до предела остаётся целой.
+  const start = text.slice(0, MEMORY_MAX + 1)
+  const byLine = start.slice(0, Math.max(start.lastIndexOf('\n'), 0)).trimEnd()
+  if (byLine !== '') return { text: byLine, isCut: true }
+  const word = start.lastIndexOf(' ')
+  // Без пробелов — по пределу, но смайлик пополам не режется.
+  const byWord = start.slice(0, word > 0 ? word : MEMORY_MAX).trimEnd()
+  return { text: byWord.replace(/[\uD800-\uDBFF]$/, ''), isCut: true }
+}
+
+// ─── Прошлый итог в файле «Спросить ИИ» (Р-62) ─────────────────────────────
+
+/** Последний итог; те, чей период начинается позже конца выбранного, пропускаются. */
+export function pastAnswer(answers: readonly Answer[], { to }: Pick<Answer, 'to'>): Answer | null {
+  return byFresh(answers.filter(({ from }) => from <= to))[0] ?? null
+}
+
+const MEMORY_KINDS: Readonly<Record<Memory['kind'], string>> = { memory: 'память', whole: 'весь ответ', start: 'начало ответа' }
+
+/** «от 26.12.2026, за 27.11–26.12.2026 · память, 850 знаков». */
+export function pastLine(answer: Pick<Answer, 'day' | 'from' | 'to'>, { kind, text }: Memory): string {
+  return `от ${formatDateLoose(answer.day)}, за ${periodText(answer)} · ${MEMORY_KINDS[kind]}, ${signs(text.length)}`
+}
+
+/**
+ * Нажатие человека на «Прошлый итог»; `null` — решает правило. Включённое
+ * помнит, какой итог включили: другой период может подставить другой, а на
+ * него человек не соглашался.
+ */
+export type PastPick = { on: string } | 'off' | null
+
+/** Человек нажал приложение: снял — включённый руками итог решается заново, снятый руками остаётся снятым. */
+export function pickAfterApp(pick: PastPick, isAppOn: boolean): PastPick {
+  return isAppOn || pick === 'off' ? pick : null
+}
+
+/** Приложения экрана: чип и включён ли он. */
+type PastApp = { id: string; name: string; picked: boolean }
+
+/**
+ * Входит ли прошлый итог в файл; `why` — почему снят сам. Сам входит, когда
+ * включены все приложения, чьи записи в нём были. Состав неизвестен — внутри
+ * может быть всё; `own` — сам «Учёт»: в нём итоги и срезы всей семьи, то же самое.
+ */
+export function pastChoice(
+  answer: Pick<Answer, 'id' | 'apps'>,
+  apps: readonly PastApp[],
+  own: readonly string[],
+  pick: PastPick,
+): { isOn: boolean; why: string } {
+  if (pick === 'off') return { isOn: false, why: '' }
+  if (pick?.on === answer.id) return { isOn: true, why: '' }
+  const reason = reasonOff(answer.apps, apps, own)
+  return reason === '' ? { isOn: true, why: '' } : { isOn: false, why: `«Прошлый итог» снят: ${reason}. Включи сам, если готов отдать.` }
+}
+
+function reasonOff(inside: readonly string[] | null, apps: readonly PastApp[], own: readonly string[]): string {
+  if (inside === null || inside.some((id) => own.includes(id))) {
+    return apps.every((app) => app.picked) ? '' : 'не знаю, что в нём, а часть приложений снята'
+  }
+  const off = apps.filter((app) => !app.picked && inside.includes(app.id)).map((app) => `«${app.name}»`)
+  const gone = inside.filter((id) => !apps.some((app) => app.id === id)).length
+  const parts: string[] = []
+  // Род имени неизвестен: одно — «это приложение», а не «она снята».
+  if (off.length > 0) parts.push(`${off.join(', ')}, а сейчас ${off.length === 1 ? 'это приложение снято' : 'они сняты'}`)
+  if (gone > 0) parts.push(gone === 1 ? 'приложение, которого в «Семье» уже нет' : 'приложения, которых в «Семье» уже нет')
+  return parts.length === 0 ? '' : `в нём есть ${parts.join('; ещё есть ')}`
 }
 
 // ─── Запись ────────────────────────────────────────────────────────────────

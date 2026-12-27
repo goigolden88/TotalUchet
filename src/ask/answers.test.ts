@@ -9,17 +9,29 @@ import {
   ANSWER_MAX,
   ANSWER_MAX_BYTES,
   byFresh,
+  carriedApps,
   checkAnswer,
   decodeFile,
   dropAnswer,
   fileTooBig,
   lastFrom,
+  MEMORY_ASKED,
+  MEMORY_END,
+  MEMORY_MAX,
+  MEMORY_REQUEST,
+  MEMORY_START,
+  memoryOf,
+  pastAnswer,
+  pastChoice,
+  pastLine,
   periodText,
+  pickAfterApp,
   saveAnswer,
   savedOn,
   START_LENGTH,
   startOf,
   type AnswerInput,
+  type PastPick,
 } from './answers.ts'
 
 /** «Итоги ИИ» (Р-61). Ответы — выдуманные (Р-01). */
@@ -73,6 +85,10 @@ describe('последний отданный файл — askLast', () => {
     expect(lastFrom({ ...LAST, extra: 1 })).toEqual(LAST)
   })
 
+  it('состав неизвестен — null, и это не кривое', () => {
+    expect(lastFrom({ ...LAST, apps: null })).toEqual({ ...LAST, apps: null })
+  })
+
   it('кривое — как будто не отдавали', () => {
     const bad = [
       undefined,
@@ -83,7 +99,7 @@ describe('последний отданный файл — askLast', () => {
       { ...LAST, from: '2026-12-31' },
       { ...LAST, to: 5 },
       { ...LAST, question: null },
-      { ...LAST, apps: null },
+      { ...LAST, apps: undefined },
       { ...LAST, apps: [1] },
     ]
     for (const value of bad) expect(lastFrom(value)).toBeNull()
@@ -140,6 +156,152 @@ describe('список', () => {
     expect(periodText({ from: '2025-12-27', to: '2026-01-26' })).toBe('27.12.2025–26.01.2026')
     expect(periodText({ from: TODAY, to: TODAY })).toBe('26.12.2026')
     expect(periodText({ from: 'никогда', to: TODAY })).toBe('никогда–26.12.2026')
+  })
+})
+
+describe('память из сохранённого ответа', () => {
+  const block = (...inside: string[]) => [MEMORY_START, ...inside, MEMORY_END].join('\n')
+  const memory = (text: string) => ({ kind: 'memory', text, isCut: false })
+
+  it('блок между двумя строками; остальной ответ не берётся', () => {
+    expect(memoryOf(`# Итог\n\nДлинный разбор.\n\n${block('', 'Читал чаще: 12 вечеров.', '', 'Проверить сон.', '')}\nСпасибо!`)).toEqual(
+      memory('Читал чаще: 12 вечеров.\n\nПроверить сон.'),
+    )
+  })
+
+  it('просьбу файла и разбор держат одни и те же строки', () => {
+    expect(MEMORY_REQUEST.split('\n')).toEqual(expect.arrayContaining([MEMORY_START, MEMORY_END]))
+    expect(MEMORY_REQUEST).toContain(`${MEMORY_ASKED} знаков`)
+  })
+
+  it('блоков два — последний; последний пуст — как будто его нет', () => {
+    expect(memoryOf(`${block('старое')}\n${block('новое')}`)).toEqual(memory('новое'))
+    expect(memoryOf(`${block('старое')}\n${block('', '```', '')}`)).toEqual(memory('старое'))
+  })
+
+  it('разметка вокруг строк и регистр не мешают', () => {
+    expect(memoryOf(`## **${MEMORY_START}:**\nраз\n> \`${MEMORY_END.toLowerCase()}\``)).toEqual(memory('раз'))
+    expect(memoryOf(`__Память для следующего анализа__ :\nраз\n### ${MEMORY_END}`)).toEqual(memory('раз'))
+  })
+
+  it('та же фраза внутри предложения — не начало', () => {
+    const text = `Ниже — ${MEMORY_START}, как ты просил.\nраз`
+    expect(memoryOf(text)).toEqual({ kind: 'whole', text, isCut: false })
+  })
+
+  it('нет конца — до конца текста', () => {
+    expect(memoryOf(`Итог\n${MEMORY_START}\nраз\nдва`)).toEqual(memory('раз\nдва'))
+  })
+
+  it('пустой блок — берётся весь ответ', () => {
+    const text = `Итог\n${block('', ' ')}`
+    expect(memoryOf(text)).toEqual({ kind: 'whole', text, isCut: false })
+  })
+
+  it('без блока: ровно предел — весь; длиннее — начало по границе строки', () => {
+    const full = 'я'.repeat(MEMORY_MAX)
+    expect(memoryOf(full)).toEqual({ kind: 'whole', text: full, isCut: false })
+    expect(memoryOf(`${full}\nещё`)).toEqual({ kind: 'start', text: full, isCut: true })
+    expect(memoryOf(`раз\nдва\n${full}`)).toEqual({ kind: 'start', text: 'раз\nдва', isCut: true })
+  })
+
+  it('одна строка длиннее предела — по слову, смайлик не разорван', () => {
+    const words = memoryOf('слово '.repeat(MEMORY_MAX))
+    expect(words.text.length).toBeLessThanOrEqual(MEMORY_MAX)
+    expect(words.text.endsWith(' слово')).toBe(true)
+    expect(memoryOf(`я${'🙂'.repeat(MEMORY_MAX)}`).text).toBe(`я${'🙂'.repeat(MEMORY_MAX / 2 - 1)}`)
+  })
+
+  it('блок длиннее предела — его начало', () => {
+    expect(memoryOf(block('раз', 'я'.repeat(MEMORY_MAX)))).toEqual({ kind: 'memory', text: 'раз', isCut: true })
+  })
+})
+
+describe('какой итог — прошлый', () => {
+  const one = (id: string, over: Partial<Answer>): Answer => ({ ...INPUT, id, updatedAt: '2026-12-26T08:00:00.000Z', ...over })
+  const PERIOD = { to: TODAY }
+
+  it('последний по дню, при равном — по времени записи; период не обязан пересекаться', () => {
+    const old = one('a', { day: '2026-11-20', from: '2026-10-22', to: '2026-11-20', updatedAt: '2026-12-26T23:00:00.000Z' })
+    const early = one('b', {})
+    const late = one('c', { updatedAt: '2026-12-26T09:00:00.000Z' })
+    expect(pastAnswer([old, late, early], PERIOD)?.id).toBe('c')
+    expect(pastAnswer([old], PERIOD)?.id).toBe('a')
+    expect(pastAnswer([], PERIOD)).toBeNull()
+  })
+
+  it('начинается позже конца выбранного — пропущен; в тот же день — нет', () => {
+    const later = one('a', { from: '2026-12-27', to: '2026-12-31', day: '2026-12-31' })
+    const sameDay = one('b', { from: TODAY, to: TODAY })
+    expect(pastAnswer([later], PERIOD)).toBeNull()
+    expect(pastAnswer([later, sameDay], PERIOD)?.id).toBe('b')
+  })
+
+  it('строка у чипа: день, период, что взято и сколько', () => {
+    const line = (text: string) => pastLine(INPUT, memoryOf(text)).replace(/\s/g, ' ')
+    expect(line(`${MEMORY_START}\n${'я'.repeat(850)}`)).toBe('от 26.12.2026, за 27.11–26.12.2026 · память, 850 знаков')
+    expect(line('я')).toContain('· весь ответ, 1 знак')
+    expect(line(`${'я'.repeat(3000)}\n${'я'.repeat(3000)}`)).toContain('· начало ответа, 3 000 знаков')
+  })
+})
+
+describe('чип «Прошлый итог»', () => {
+  const past = (apps: string[] | null) => ({ id: 'answer', apps })
+  const apps = (...off: string[]) =>
+    [
+      { id: 'a', name: 'Полка' },
+      { id: 'b', name: 'Пруд' },
+      { id: 'c', name: 'Кошелёк' },
+    ].map((app) => ({ ...app, picked: !off.includes(app.id) }))
+  const auto = (inside: string[] | null, ...off: string[]) => pastChoice(past(inside), apps(...off), [], null)
+
+  it('все приложения из него включены — включён сам, снятые посторонние не мешают', () => {
+    expect(auto(['a', 'b'], 'c')).toEqual({ isOn: true, why: '' })
+  })
+
+  it('снято приложение, которое в нём есть, — снят, и названы все такие', () => {
+    expect(auto(['a', 'c'], 'c')).toEqual({
+      isOn: false,
+      why: '«Прошлый итог» снят: в нём есть «Кошелёк», а сейчас это приложение снято. Включи сам, если готов отдать.',
+    })
+    expect(auto(['a', 'c'], 'a', 'b', 'c').why).toContain('есть «Полка», «Кошелёк», а сейчас они сняты')
+  })
+
+  it('состав неизвестен — только когда включены все', () => {
+    expect(auto(null).isOn).toBe(true)
+    expect(auto(null, 'b')).toEqual({ isOn: false, why: expect.stringContaining('не знаю, что в нём, а часть приложений снята') })
+  })
+
+  it('был сам «Учёт» — внутри могло быть всё', () => {
+    expect(pastChoice(past(['a', 'own']), apps(), ['own'], null).isOn).toBe(true)
+    expect(pastChoice(past(['a', 'own']), apps('b'), ['own'], null).why).toContain('не знаю')
+  })
+
+  it('приложения уже нет в «Семье» — снят', () => {
+    expect(auto(['a', 'gone']).why).toContain('в нём есть приложение, которого в «Семье» уже нет.')
+    expect(auto(['a', 'gone', 'lost'], 'a').why).toContain('«Полка», а сейчас это приложение снято; ещё есть приложения, которых в «Семье» уже нет')
+  })
+
+  it('снятое руками не возвращается, что бы ни делал с приложениями', () => {
+    let pick: PastPick = 'off'
+    for (const isOn of [false, true]) pick = pickAfterApp(pick, isOn)
+    expect(pastChoice(past(['a']), apps(), [], pick)).toEqual({ isOn: false, why: '' })
+  })
+
+  it('включённое руками держится, пока не снимут ещё одно приложение', () => {
+    const on: PastPick = { on: 'answer' }
+    expect(pastChoice(past(['a', 'c']), apps('c'), [], pickAfterApp(on, true)).isOn).toBe(true)
+    expect(pastChoice(past(['a', 'c']), apps('b', 'c'), [], pickAfterApp(on, false)).isOn).toBe(false)
+  })
+
+  it('включили один итог, а период подставил другой — решает правило', () => {
+    expect(pastChoice(past(['c']), apps('c'), [], { on: 'other' }).isOn).toBe(false)
+  })
+
+  it('цепочка: приложения прошлого итога — и в следующем; неизвестное остаётся неизвестным', () => {
+    expect(carriedApps(['a', 'b'], null)).toEqual(['a', 'b'])
+    expect(carriedApps(['a', 'b'], past(['b', 'c']))).toEqual(['a', 'b', 'c'])
+    expect(carriedApps(['a'], past(null))).toBeNull()
   })
 })
 

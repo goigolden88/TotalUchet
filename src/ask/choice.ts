@@ -33,11 +33,6 @@ export function isMoney(dbName: string | null | undefined): boolean {
   return dbName === MONEY_APP
 }
 
-/** Нажимал ли человек это приложение: тогда `dbName` для выбора не нужен. */
-export function isDecided(choice: AskChoice, id: string): boolean {
-  return choice.on.includes(id) || choice.off.includes(id)
-}
-
 /** Входит ли приложение. Не нажимали — входит, если не с деньгами; `dbName` не узнан — входит. */
 export function isPicked(choice: AskChoice, id: string, dbName: string | null | undefined): boolean {
   if (choice.on.includes(id)) return true
