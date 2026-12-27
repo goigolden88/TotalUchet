@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { config } from '../app/config.ts'
+import { carriedApps, memoryOf, pastAnswer, pastChoice, pastLine, pickAfterApp, type PastPick } from '../ask/answers.ts'
 import { familyText, packLine, type AskApp } from '../ask/pack.ts'
 import { ANSWERS_PATH, FAMILY_SPANS, familyPeriod, familyQuestions, spanFrom, spanLabel, type FamilySpan } from '../ask/span.ts'
 import { askFileName, OWN_QUESTION, questionText, sizeText } from '../shared/core/ask.ts'
@@ -26,8 +27,9 @@ const BIG_TEXT = 500_000
  * (Я-50); экран свой: год и приложения чипами ядро не знает.
  *
  * Итогов приложение не считает — только сколько записей в файле и за какие
- * месяцы. Текст собран заранее, а не по кнопке: «Поделиться» и буфер в Safari
- * работают только прямо из нажатия. Сам экран никуда ничего не шлёт.
+ * месяцы. Прошлый итог идёт в файл сам, памятью или началом (Р-62). Текст
+ * собран заранее, а не по кнопке: «Поделиться» и буфер в Safari работают
+ * только прямо из нажатия. Сам экран никуда ничего не шлёт.
  */
 export function Ask() {
   const day = useToday()
@@ -36,8 +38,18 @@ export function Ask() {
   const [params, setParams] = useSearchParams()
   const span = spanFrom(params.get('span'))
   const period = useMemo(() => familyPeriod(span, day), [span, day])
-  const { rows, reading, pick } = useAskApps(apps, token, period, states)
+  const { rows, own: ownIds, reading, pick } = useAskApps(apps, token, period, states)
   const answers = useAnswers()
+
+  // Прошлый итог (Р-62): последний, а что из него идёт — память или начало.
+  const past = useMemo(() => {
+    const answer = pastAnswer(answers ?? [], period)
+    return answer && { answer, memory: memoryOf(answer.text) }
+  }, [answers, period])
+  const [pastPick, setPastPick] = useState<PastPick>(null)
+  const pastState =
+    past && pastChoice(past.answer, rows.map(({ app, picked }) => ({ id: app.id, name: app.name, picked })), ownIds, pastPick)
+  const pastGiven = pastState?.isOn ? past : null
 
   const questions = familyQuestions(span, day)
   // null — не выбирали: первый вопрос периода. «Итог года» вне года не показывается — тоже первый.
@@ -57,8 +69,12 @@ export function Ask() {
   const [error, setError] = useState('')
 
   const picked = rows.filter((row) => row.picked)
-  const blocked = reading ? readingLine(picked) : whyNot(picked, question)
-  const text = blocked || question === null ? null : familyText({ question, period, day, apps: rows.map(inText) })
+  // Итоги ещё читаются — тоже ждём: иначе файл ушёл бы без прошлого молча.
+  const blocked = reading || answers === null ? readingLine(picked) : whyNot(picked, question)
+  const text =
+    blocked || question === null
+      ? null
+      : familyText({ question, period, day, apps: rows.map(inText), past: pastGiven && { ...pastGiven.answer, memory: pastGiven.memory } })
   const name = askFileName(config.dbName, day)
 
   function changed() {
@@ -78,7 +94,10 @@ export function Ask() {
       from: period.from,
       to: period.to,
       question: questions.find((each) => each.id === chosen)?.label ?? own.trim(),
-      apps: picked.filter((row) => row.read && !('failed' in row.read)).map((row) => row.app.id),
+      apps: carriedApps(
+        picked.filter((row) => row.read && !('failed' in row.read)).map((row) => row.app.id),
+        pastGiven && pastGiven.answer,
+      ),
     })
   }
 
@@ -196,6 +215,7 @@ export function Ask() {
                   onClick={() => {
                     changed()
                     pick(row.app.id, !row.picked)
+                    setPastPick((before) => pickAfterApp(before, !row.picked))
                   }}
                 >
                   {row.app.name}
@@ -209,6 +229,25 @@ export function Ask() {
                   «{row.app.name}» снято: внутри деньги и остатки. Включи сам, если готов отдать их ИИ.
                 </p>
               ))}
+            {past && pastState && (
+              <>
+                <div className="row row--wrap">
+                  <button
+                    type="button"
+                    className={pastState.isOn ? 'chip chip--on' : 'chip'}
+                    aria-pressed={pastState.isOn}
+                    onClick={() => {
+                      changed()
+                      setPastPick(pastState.isOn ? 'off' : { on: past.answer.id })
+                    }}
+                  >
+                    Прошлый итог
+                  </button>
+                  <span className="muted">{pastLine(past.answer, past.memory)}</span>
+                </div>
+                {pastState.why && <p className="muted ask__why">{pastState.why}</p>}
+              </>
+            )}
           </section>
 
           {picked.length > 0 && (

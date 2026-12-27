@@ -8,9 +8,10 @@
  */
 
 import { useEffect, useReducer, useRef, useState } from 'react'
+import { config } from '../app/config.ts'
 import { db } from '../app/core.ts'
 import type { App } from '../app/model.ts'
-import { CHOICE_KEY, choiceFrom, isDecided, isMoney, isPicked, NO_CHOICE, withPick, type AskChoice } from '../ask/choice.ts'
+import { CHOICE_KEY, choiceFrom, isMoney, isPicked, NO_CHOICE, withPick, type AskChoice } from '../ask/choice.ts'
 import { packApp, wantedPath, type AskPack } from '../ask/pack.ts'
 import { copyApp } from '../reading/copy.ts'
 import { appOf } from '../reading/read.ts'
@@ -46,7 +47,13 @@ export function useAskApps(
   token: string | null | undefined,
   period: Period,
   states: ReadonlyMap<string, AppState>,
-): { rows: AskRow[]; reading: boolean; pick: (id: string, on: boolean) => void } {
+): {
+  rows: AskRow[]
+  /** id самого «Учёта», если он вписан в «Семью»: среди `rows` его нет. */
+  own: string[]
+  reading: boolean
+  pick: (id: string, on: boolean) => void
+} {
   const [choice, setChoice] = useState<AskChoice | null>(null)
   const [kept] = useState<Kept>(() => ({ texts: new Map(), names: new Map(), reads: new Map() }))
   const [, redraw] = useReducer((n: number) => n + 1, 0)
@@ -66,6 +73,8 @@ export function useAskApps(
   }, [])
 
   const nameOf = (app: App) => (kept.names.has(app.id) ? kept.names.get(app.id) : seen.current.get(app.id)?.dbName)
+  /** Сам «Учёт», вписанный в «Семью» (Р-37): в файл поехали бы все итоги и срезы целиком. */
+  const isOwn = (app: App) => nameOf(app) === config.dbName
 
   const { from, to } = period
   const appsKey = JSON.stringify(apps?.map((app) => [app.id, app.dataRepo]))
@@ -81,15 +90,16 @@ export function useAskApps(
         reads.set(readKey(app, { from, to }), read)
         redraw()
       }
-      // Чьи записи, ещё не известно — сначала только `meta.json`: деньги без спроса не читаются.
-      if (!isDecided(picks, app.id) && nameOf(app) === undefined) {
+      // Чьи записи, ещё не известно — сначала только `meta.json`: деньги без спроса
+      // не читаются, а сам «Учёт» — никогда, даже включённый когда-то руками (Р-62).
+      if (nameOf(app) === undefined) {
         const meta = await copyApp(app, secret, get, { wanted: (path) => path === META_PATH, texts })
         if (stop.signal.aborted) return
         if ('failed' in meta) return keep({ failed: meta.failed })
         names.set(app.id, appOf(meta.files[0]?.text ?? ''))
         redraw()
       }
-      if (!isPicked(picks, app.id, nameOf(app))) return
+      if (isOwn(app) || !isPicked(picks, app.id, nameOf(app))) return
 
       const copy = await copyApp(app, secret, get, { wanted: (path) => wantedPath(path, { from, to }), texts })
       if (stop.signal.aborted) return
@@ -115,7 +125,8 @@ export function useAskApps(
     // Список сравнивается по appsKey: новый массив с теми же репозиториями — не повод читать заново.
   }, [token, appsKey, choice, from, to, kept])
 
-  const rows = (apps ?? []).map((app): AskRow => {
+  const own = (apps ?? []).filter(isOwn).map((app) => app.id)
+  const rows = (apps ?? []).filter((app) => !isOwn(app)).map((app): AskRow => {
     const name = nameOf(app)
     const picked = isPicked(choice ?? NO_CHOICE, app.id, name)
     return { app, picked, money: isMoney(name), read: picked ? kept.reads.get(readKey(app, period)) : undefined }
@@ -128,5 +139,5 @@ export function useAskApps(
     void db.settings.set(CHOICE_KEY, next).catch(() => {})
   }
 
-  return { rows, reading: choice === null || rows.some((row) => row.picked && !row.read), pick }
+  return { rows, own, reading: choice === null || rows.some((row) => row.picked && !row.read), pick }
 }
