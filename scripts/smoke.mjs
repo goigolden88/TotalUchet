@@ -42,17 +42,17 @@ import { ANSWERS_PATH, askHref, askYear, spanLabel } from '../src/ask/span.ts'
 import { config } from '../src/app/config.ts'
 import { CHANGES } from '../src/changes.ts'
 import { askFileName } from '../src/shared/core/ask.ts'
-import { addDays, addMonths, monthOf, today } from '../src/shared/core/dates.ts'
+import { addDays, addMonths, formatDate, monthOf, today, weekStart } from '../src/shared/core/dates.ts'
 import { errorsFile, gatherErrors, parseErrors } from '../src/shared/core/errors.ts'
 import { blobSha } from '../src/shared/core/github.ts'
 import { buildSummary, summaryFile, summaryPeriods } from '../src/shared/core/summary.ts'
 import { shelfSummary } from '../src/shared/testing/shelf.ts'
 import { CHOICES, findPeriod, oldBookmark, periodFrom, periodHref, periodTitle, screenPeriod } from '../src/view/periods.ts'
-import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_TITLE } from '../src/view/division.ts'
+import { ASLEEP_TITLE, EMPTY_TITLE, NO_SLICE_ANYWHERE, NO_SLICE_TITLE, NOTHING_LIVE } from '../src/view/division.ts'
 import { ERRORS_TITLE } from '../src/view/errors.ts'
 import { dayWords, NEAREST_PLANS } from '../src/view/line.ts'
-import { HOLE } from '../src/view/past.ts'
-import { formatValue, shortDate } from '../src/view/values.ts'
+import { HOLE, pastHref } from '../src/view/past.ts'
+import { dayWithYear, formatValue } from '../src/view/values.ts'
 import { reportPart, runSteps, splitRun } from './smoke-parts.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -1370,13 +1370,13 @@ async function dividedScenario() {
 
   const group = () => act(`return fold(${JSON.stringify(ASLEEP_TITLE)})?.innerText ?? '';`)
   const closed = await group()
-  check(`«${ASLEEP_TITLE}»: имя и день у заголовка, свёрнуто`, has(closed, `Роща — с ${shortDate(GROVE_DAY)}`) && !has(closed, 'не известно'), closed.replace(/\s+/g, ' '))
+  check(`«${ASLEEP_TITLE}»: имя и день у заголовка, свёрнуто`, has(closed, `Роща — с ${dayWithYear(GROVE_DAY, DAY)}`) && !has(closed, 'не известно'), closed.replace(/\s+/g, ' '))
   await act(`byText('button', ${JSON.stringify(ASLEEP_TITLE)}).click();`)
   await sleep(300)
   const opened = await group()
   check(
     `«${ASLEEP_TITLE}»: раскрыто — прежний блок целиком`,
-    has(opened, `посчитано ${shortDate(GROVE_DAY)}`) && has(opened, `не известно: срез посчитан ${shortDate(GROVE_DAY)}, этой недели в нём нет`),
+    has(opened, `посчитано ${dayWithYear(GROVE_DAY, DAY)}`) && has(opened, `не известно: срез посчитан ${dayWithYear(GROVE_DAY, DAY)}, этой недели в нём нет`),
     opened.replace(/\s+/g, ' ').slice(0, 160),
   )
   await act(`byText('button', ${JSON.stringify(ASLEEP_TITLE)}).click();`)
@@ -1475,10 +1475,10 @@ async function pastScenario() {
   const weeks = await screen()
   check('«Как было» без связи: дыра остаётся, под переключателем — причина', has(weeks, `${FAILED}: нет связи`), line(weeks, FAILED))
   check('«Как было»: подпись строки и приложение, открыты «Недели»', has(weeks, 'Чтение') && has(weeks, 'Полка — как было') && (await on()) === 'Недели', line(weeks, 'как было'))
-  check('«Как было»: идущая неделя — «идёт, по», прошлая — как на её экране',has(weeks, `идёт, по ${shortDate(DAY)}`) && has(weeks, expectedReading('lastWeek')), line(weeks, 'идёт'))
+  check('«Как было»: идущая неделя — «идёт, по», прошлая — как на её экране',has(weeks, `идёт, по ${dayWithYear(DAY, DAY)}`) && has(weeks, expectedReading('lastWeek')), line(weeks, 'идёт'))
   const hole = line(weeks, HOLE.week.many)
   check('«Как было»: дыра названа одной строкой с датами', hole !== '' && /с \d\d\.\d\d\.\d{4} по \d\d\.\d\d\.\d{4}/.test(weeks), hole)
-  check('«Как было»: неделя давнего среза — с его числом и «посчитано только по»', has(weeks, '45 мин') && has(weeks, `посчитано только по ${shortDate(day)}`), line(weeks, 'посчитано только'))
+  check('«Как было»: неделя давнего среза — с его числом и «посчитано только по»', has(weeks, '45 мин') && has(weeks, `посчитано только по ${dayWithYear(day, DAY)}`), line(weeks, 'посчитано только'))
   check('«Как было»: ряд открылся с начала', (await run('window.scrollY')) === 0)
 
   await act(`byText('button', 'Месяцы').click();`)
@@ -1728,7 +1728,7 @@ async function errorsScenario() {
   await act(`byText('button', ${JSON.stringify(ERRORS_TITLE)}).click();`)
   await sleep(300)
   const open = (await block()) ?? ''
-  check('у ошибки — экран, счёт обоих устройств, сборка и устройства', has(open, `#/entries · 12 раз · ${shortDate(DAY)} · сборка`) && has(open, 'Windows, Edge; Android, Chrome'), line(open, '12 раз'))
+  check('у ошибки — экран, счёт обоих устройств, сборка и устройства', has(open, `#/entries · 12 раз · ${dayWithYear(DAY, DAY)} · сборка`) && has(open, 'Windows, Edge; Android, Chrome'), line(open, '12 раз'))
   const over = await run(`document.documentElement.scrollWidth - document.documentElement.clientWidth`)
   const small = await act(`return [...fold(${JSON.stringify(ERRORS_TITLE)}).querySelectorAll('button')].filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent).join('|');`)
   check('320 px: раскрытый блок — прокрутки вбок нет, кнопки не ниже 44 px', over === 0 && small === '', `лишних px: ${over}, низкие: ${small}`)
@@ -2567,9 +2567,15 @@ async function answersScenario() {
   await type('answer-from', addDays(DAY, 1))
   await button('Сохранить')
   check('«С» позже «По» — причина у поля, не записано', has(await screen(), 'Начало позже конца') && (await records()).length === 1)
-  await type('answer-from', addDays(DAY, -6))
+  await type('answer-from', '1999-12-31')
   await type('answer-question', 'Как я читал на неделе?')
   await button('Сохранить')
+  check('странный год — вопрос до записи (Р-63)', has(await screen(), 'Проверь год: «С» — 31.12.1999.') && (await records()).length === 1, line(await screen(), 'Проверь год'))
+  await button('Исправить')
+  check('«Исправить» — в поле с этим годом, вопроса больше нет', (await run('document.activeElement?.name')) === 'answer-from' && !has(await screen(), 'Проверь год') && (await records()).length === 1)
+  await button('Сохранить')
+  await button('Сохранить как есть')
+  check('«Сохранить как есть» — записано с этим годом', (await records()).some((each) => each.from === '1999-12-31') && (await records()).length === 2)
   await send('Page.reload')
   await waitFor(`document.querySelectorAll('.answers__item').length === 2`)
   await act(`[...document.querySelectorAll('.answers__item')].find((el) => el.innerText.includes('на неделе')).click();`)
@@ -2653,7 +2659,7 @@ async function askAgainScenario() {
   const again = await text()
   const said = await screen()
   check('прошлый итог приложен сам: память, а не весь ответ', (await isOn()) === 'true' && remembers(again) && !again.includes('Длинный разбор') && !again.includes('Мой год** — итог'), `знаков: ${again.length}`)
-  check('рядом с чипом — день, период и сколько знаков памяти', has(said, `от ${shortDate(DAY)}.${DAY.slice(0, 4)}, за 01.01–31.12.${ASK_YEAR} · память, `), line(said, '· память'))
+  check('рядом с чипом — день, период и сколько знаков памяти', has(said, `от ${formatDate(DAY)}, за 01.01–31.12.${ASK_YEAR} · память, `), line(said, '· память'))
   check('просьба о памяти — под вопросом, до первой черты; заголовок внутри итога — цитатой', again.split('\n---\n')[0].includes(MEMORY_START) && again.includes('\n> ## Полка\n') && !again.includes('\n## Полка\n'))
 
   await press(PAST)
@@ -2697,6 +2703,107 @@ async function askAgainScenario() {
   check('сам «Учёт» в файл не входит: ни чипа, ни строки, ни записей', file !== '' && !file.includes('Сам Учёт') && !file.includes('чужой итог') && !has(await screen(), 'Сам Учёт'), line(await screen(), 'Сам Учёт'))
   check('у самого «Учёта» скачан только meta.json', blobs === 1, `файлов: ${blobs}`)
 }
+
+/**
+ * Понедельник, а приложения ещё не открывали (Р-63): часы страницы стоят
+ * на следующем понедельнике, срезы — этой недели. О новой не известно ничего —
+ * не «ничего нет»; «Полка» открыта, и там пусто, — уже «ничего нет». Никто
+ * не зовёт, а «Опечатка» не прочитана — «не зовут» сказано только о прочитанных
+ * и при загрузке не мелькает. Длинное имя без пробелов — на 320 px.
+ * Чужих срезов нет: часть своя, последней меняет репозитории и имена.
+ */
+async function mondayScenario() {
+  const MONDAY = addDays(weekStart(DAY), 7)
+  const quietFile = (day, minutes) => {
+    const periods = summaryPeriods(day).map((period) => ({ ...period, through: period.to >= day ? day : null, metrics: [row('reading', 'Чтение', count(minutes))] }))
+    const file = summaryFile(buildSummary({ periods, attention: [] }, {}, day))
+    return { [file.path]: file.content, 'meta.json': '{"app":"polka","schemaVersion":1}\n' }
+  }
+  shelf.files = quietFile(DAY, 5)
+
+  // Часы и запись всего, что говорил «Зовут», — до первой строки приложения.
+  const shift = new Date(`${MONDAY}T09:00:00`).getTime() - Date.now()
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const Real = Date;
+      const now = () => Real.now() + ${shift};
+      window.Date = new Proxy(Real, {
+        construct: (target, args, self) => Reflect.construct(target, args.length === 0 ? [now()] : args, self),
+        get: (target, key) => (key === 'now' ? now : Reflect.get(target, key)),
+      });
+      window.callsSaid = [];
+      new MutationObserver(() => {
+        const title = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent === 'Зовут');
+        const said = title?.closest('section').innerText.replace(/\\s+/g, ' ');
+        if (said && window.callsSaid.at(-1) !== said) window.callsSaid.push(said);
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    })()`,
+  })
+  const reopen = async () => {
+    await send('Page.reload')
+    await sleep(1000)
+    await lineSettled()
+  }
+  const calling = () => act(`return fold('Зовут')?.innerText ?? '';`)
+  const period = async (id) => {
+    await go(oldBookmark(id, MONDAY))
+    await waitFor(`document.querySelector('.period-view section.block')`)
+    return screen()
+  }
+
+  await go('/')
+  await reopen()
+  const unread = 'Не прочитаны: Опечатка в имени.'
+  const said = await calling()
+  check('никто не зовёт, одно не прочитано — «из прочитанных», итог «не известно»', has(said, `Не зовут — из прочитанных. ${unread}`) && has(said, 'не известно'), said.replace(/\s+/g, ' '))
+  // Второй запуск: срез «Полки» уже в архиве, и пока «Опечатка» читается, блок «Зовут» на экране.
+  await reopen()
+  const flashed = await run('window.callsSaid')
+  check('пока срезы читаются, «не зовут» не мелькает', flashed?.length > 0 && !flashed.some((each) => has(each, 'сейчас не зовут') || has(each, '· не зовут')), JSON.stringify(flashed))
+
+  const week = await act(`return ${nodeLink(periodTitle(screenPeriod('thisWeek', MONDAY)))}?.closest('.line__past').innerText ?? '';`)
+  check('«Линия», «Эта неделя» — «не известно»', has(week, 'Эта неделя') && has(week, NO_SLICE_ANYWHERE), week.replace(/\s+/g, ' '))
+  const thisWeek = await period('thisWeek')
+  check('экран этой недели — то же «не известно», не прочитанное названо', has(thisWeek, `${NO_SLICE_ANYWHERE} ${unread}`) && !has(thisWeek, 'ничего нет'), line(thisWeek, 'Не известно'))
+  const lastWeek = await period('lastWeek')
+  check('прошлая неделя — срезы её застали: блоки, а не слова', has(lastWeek, 'Чтение') && !has(lastWeek, NO_SLICE_ANYWHERE))
+
+  // «Опечатка» поправлена; «Полку» открыли: срез понедельника есть, и он пустой.
+  repos[TYPO] = repos[BED]
+  shelf.files = quietFile(MONDAY, 0)
+  await go('/')
+  await reopen()
+  const allRead = await calling()
+  check('прочитаны все — прежнее «не зовут»', has(allRead, 'Приложения сейчас не зовут.') && !has(allRead, 'Не прочитаны'), allRead.replace(/\s+/g, ' '))
+  const opened = await period('thisWeek')
+  check('один срез недели есть и он пустой — «ничего нет», остальные ниже', has(opened, NOTHING_LIVE) && !has(opened, NO_SLICE_ANYWHERE) && has(opened, ASLEEP_TITLE), line(opened, 'ничего нет'))
+
+  // Имя — одним словом, длиннее экрана.
+  await inStore('apps', `store.put({ ...(${JSON.stringify({ id: SHELF_ID, updatedAt: `${DAY}T08:00:00.000Z`, dataRepo: SHELF, site: 'https://example.org/shelf/', order: 1 })}), name: ${JSON.stringify(LONG_NAME)} })`)
+  shelf.files = quietFile(MONDAY, 5)
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await go('/')
+  await reopen()
+  const sideways = () => run('document.documentElement.scrollWidth - document.documentElement.clientWidth')
+  const overLine = await sideways()
+  const long = await period('thisWeek')
+  const overPeriod = await sideways()
+  await go('/family')
+  const overFamily = await sideways()
+  const add = await act(`const box = byText('button', 'Добавить приложение').getBoundingClientRect(); return box.left >= 0 && box.right <= 320;`)
+  check('320 px, имя одним словом: «Линия», экран периода и «Семья» — прокрутки вбок нет', has(long, LONG_NAME) && overLine === 0 && overPeriod === 0 && overFamily === 0, `лишних px: ${overLine}, ${overPeriod}, ${overFamily}`)
+  check('320 px: «Добавить приложение» видна целиком', add === true)
+  await go(pastHref(SHELF_ID, 'week', 'reading'))
+  const overPast = await sideways()
+  await go(askHref('month'))
+  await waitFor(`document.querySelector('.ask')?.innerText.includes(${JSON.stringify(LONG_NAME)})`)
+  const overAsk = await sideways()
+  check('320 px, имя одним словом: «Как было» и «Спросить ИИ» — прокрутки вбок нет', has(await screen(), LONG_NAME) && overPast === 0 && overAsk === 0, `лишних px: ${overPast}, ${overAsk}`)
+  await send('Emulation.clearDeviceMetricsOverride')
+}
+
+/** Имя приложения одним словом, длиннее узкого экрана. */
+const LONG_NAME = 'Книгохранилищеприусадебногохозяйства'
 
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
@@ -2820,6 +2927,8 @@ const PARTS = {
   // `unsavedScenario` правит приложения, связку и название и сам возвращает их как были.
   // `twoWindowsScenario` убирает приложения одно за другим — последним.
   forms: [seedBundle, unsavedScenario, keptScenario, twoWindowsScenario],
+  // Часы страницы — на следующем понедельнике, и репозитории меняются: своя база.
+  monday: [seedFamily, mondayScenario],
   back: [seedBundle, comingBackScenario, askAiScenario, manyUpdatesScenario, answersScenario, askAgainScenario],
 }
 
