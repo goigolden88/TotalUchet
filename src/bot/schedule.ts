@@ -11,7 +11,7 @@
  */
 
 import { addDays, daysBetween, weekStart, type DateStr } from '../shared/core/dates.ts'
-import { shortDate } from '../view/values.ts'
+import { dayWithYear } from '../view/values.ts'
 import type { BotList, ParsedList } from './list.ts'
 import type { BotChoice } from './message.ts'
 
@@ -107,6 +107,7 @@ export function lastDayHint(lastDay: LastDay, today: DateStr): string {
   const nearest = addDays(weekStart(today), day)
   const to = nearest < today ? addDays(nearest, 7) : nearest
   const from = weekStart(to)
-  if (lastDay === 'sunday') return `Придёт в ${comes} утром: вся неделя ${shortDate(from)}–${shortDate(to)}`
-  return `Придёт в ${comes} утром: неделя с ${shortDate(from)}, по ${through} ${shortDate(to)}`
+  const [starts, ends] = [dayWithYear(from, today), dayWithYear(to, today)]
+  if (lastDay === 'sunday') return `Придёт в ${comes} утром: вся неделя ${starts}–${ends}`
+  return `Придёт в ${comes} утром: неделя с ${starts}, по ${through} ${ends}`
 }

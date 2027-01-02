@@ -19,7 +19,7 @@ import { useTitle } from '../ui/useTitle.ts'
 import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem, type Calls } from '../view/attention.ts'
 import { errorGroups } from '../view/errors.ts'
 import { dayWords, NO_PLANS, plansAhead, type PastLine, type PastNode, type PlanNode, type PlansAhead, type RestRow } from '../view/line.ts'
-import { latestOf } from '../view/picture.ts'
+import { latestOf, unreadNow } from '../view/picture.ts'
 import { NoApps } from './Blocks.tsx'
 import { Errors } from './Errors.tsx'
 import { Head } from './Head.tsx'
@@ -88,8 +88,8 @@ export function Line() {
                 </div>
               )}
             </div>
-            <Calling calling={calls(apps, latest, day)} />
-            <Unread apps={apps} states={states} />
+            <Calling calling={calls(apps, latest, day, unreadNow(apps, states, { reading, noToken: token === null }))} />
+            <Unread apps={apps} states={states} day={day} />
             <Errors groups={errors} onHide={hideErrors} />
             {token && <AskAi day={day} />}
           </section>
@@ -246,10 +246,10 @@ function CallItems({ items }: { items: readonly CallItem[] }) {
 }
 
 /** Кого не прочитали и почему — видно всегда, не под сворачиванием: блоков приложений здесь нет. */
-function Unread({ apps, states }: { apps: readonly App[]; states: ReadonlyMap<string, AppState> }) {
+function Unread({ apps, states, day }: { apps: readonly App[]; states: ReadonlyMap<string, AppState>; day: DateStr }) {
   const lines = apps.flatMap((app) => {
     const state = states.get(app.id)
-    const text = state ? stateLine(state) : ''
+    const text = state ? stateLine(state, day) : ''
     return state && text ? [{ id: app.id, text: `${app.name} — ${text}`, isError: !isCalm(state) }] : []
   })
   if (lines.length === 0) return null

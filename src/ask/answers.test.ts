@@ -21,6 +21,7 @@ import {
   MEMORY_REQUEST,
   MEMORY_START,
   memoryOf,
+  oddYears,
   pastAnswer,
   pastChoice,
   pastLine,
@@ -75,6 +76,14 @@ describe('проверка формы', () => {
     expect(Object.keys(problemsOf({ day: '2026-12-27' }))).toEqual(['day'])
     // Год в «Моём году» кончается позже сегодняшнего дня.
     expect(problemsOf({ from: '2026-01-01', to: '2026-12-31' })).toEqual({})
+  })
+
+  it('год раньше 2000 или дальше следующего — вопрос, а не отказ (Р-63)', () => {
+    const asked = (from: string, to: string) => oddYears({ from, to }, TODAY).map(({ text }) => text)
+    expect(asked('2000-01-01', '2027-12-31')).toEqual([])
+    expect(asked('1999-12-31', TODAY)).toEqual(['«С» — 31.12.1999'])
+    expect(asked('0202-11-27', '2028-01-01')).toEqual(['«С» — 27.11.0202', '«По» — 01.01.2028'])
+    expect(problemsOf({ from: '0202-11-27', to: '2028-01-01' })).toEqual({})
   })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatMinutes, formatMoney, formatNumber, formatShare, formatValue, shortDate, shortDateTime } from './values.ts'
+import { dayWithYear, formatMinutes, formatMoney, formatNumber, formatShare, formatValue, shortDate, shortDateTime } from './values.ts'
 
 /** Пробелы `Intl` — неразрывные; сравниваем по смыслу, а не по виду пробела. */
 function plain(text: string): string {
@@ -49,7 +49,13 @@ describe('значение словами — одно за раз (Я-15)', () 
 
   it('короткая дата — ДД.ММ; время прочтения — ДД.ММ ЧЧ:ММ по часам устройства', () => {
     expect(shortDate('2026-09-07')).toBe('07.09')
-    expect(shortDateTime(new Date(2026, 8, 7, 9, 5).toISOString())).toBe('07.09 09:05')
-    expect(shortDateTime('не время')).toBe('не время')
+    expect(shortDateTime(new Date(2026, 8, 7, 9, 5).toISOString(), '2026-12-23')).toBe('07.09 09:05')
+    expect(shortDateTime('не время', '2026-12-23')).toBe('не время')
+  })
+  it('день этого года — без года, прошлого и следующего — с годом (Р-63)', () => {
+    expect(dayWithYear('2026-01-01', '2026-12-31')).toBe('01.01')
+    expect(dayWithYear('2025-12-31', '2026-01-01')).toBe('31.12.2025')
+    expect(dayWithYear('2027-01-01', '2026-12-31')).toBe('01.01.2027')
+    expect(shortDateTime(new Date(2026, 11, 31, 9, 5).toISOString(), '2027-01-01')).toBe('31.12.2026 09:05')
   })
 })

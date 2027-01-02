@@ -7,7 +7,8 @@
  */
 
 import type { App, Seen } from '../app/model.ts'
-import { shortDate, shortDateTime } from '../view/values.ts'
+import type { DateStr } from '../shared/core/dates.ts'
+import { dayWithYear, shortDateTime } from '../view/values.ts'
 import { NOT_GIVEN, readSummary, type AppErrors, type ErrorsCache, type Failure } from './read.ts'
 import { confirm, forgetOldAhead, lastSeen, remember } from './seen.ts'
 
@@ -97,11 +98,11 @@ export function isCalm(state: AppState): boolean {
  * Говорит главное: не прочиталось, срез не отдают — или когда посчитан.
  * Пусто — сказать нечего: не читали и в архиве ничего.
  */
-export function brief(state: AppState | undefined): { text: string; error: boolean } | undefined {
+export function brief(state: AppState | undefined, today: DateStr): { text: string; error: boolean } | undefined {
   if (!state) return undefined
   if (!isCalm(state)) return { text: 'не прочитан', error: true }
   if (state.status === 'none') return { text: NOT_GIVEN, error: false }
-  if (state.seen) return { text: `посчитано ${shortDate(state.seen.summary.computedOn)}`, error: false }
+  if (state.seen) return { text: `посчитано ${dayWithYear(state.seen.summary.computedOn, today)}`, error: false }
   return undefined
 }
 
@@ -110,9 +111,9 @@ export function brief(state: AppState | undefined): { text: string; error: boole
  * «прочитан ДД.ММ ЧЧ:ММ, сейчас нет связи»; иначе — слова причины и,
  * если есть что показать, когда прочитан показанный срез.
  */
-export function stateLine(state: AppState): string {
+export function stateLine(state: AppState, today: DateStr): string {
   if (state.status === 'fresh') return ''
-  const read = state.seen ? `прочитан ${shortDateTime(state.seen.readAt)}` : ''
+  const read = state.seen ? `прочитан ${shortDateTime(state.seen.readAt, today)}` : ''
   if (state.status === 'offline') return read ? `${read}, сейчас нет связи` : 'нет связи, срез ещё не читали'
   return read ? `${state.text}; ниже — срез, ${read}` : state.text
 }

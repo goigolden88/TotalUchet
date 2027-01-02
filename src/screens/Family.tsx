@@ -6,7 +6,7 @@ import { db } from '../app/core.ts'
 import type { App } from '../app/model.ts'
 import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { repoStatus, repoStatusText } from '../reading/repos.ts'
-import { nowIso } from '../shared/core/dates.ts'
+import { nowIso, type DateStr } from '../shared/core/dates.ts'
 import type { Edited } from '../shared/core/edited.ts'
 import { ulid } from '../shared/core/id.ts'
 import type { FieldNames } from '../shared/ui/edited.ts'
@@ -14,6 +14,7 @@ import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useToday } from '../shared/ui/useToday.ts'
 import { foldSummary, useReadOnOpen } from '../ui/reading.tsx'
 import { useArchiveLabels, useBundles } from '../ui/useBundles.ts'
 import { useTitle } from '../ui/useTitle.ts'
@@ -44,6 +45,7 @@ import { FAMILY_TAB, LINE_TAB } from './tabs.ts'
  */
 export function Family() {
   const { apps, token, states, repos, writeRepo } = useReadOnOpen()
+  const day = useToday()
   const bundles = useBundles()
   const archive = useArchiveLabels(bundles)
   const [params, setParams] = useSearchParams()
@@ -88,14 +90,14 @@ export function Family() {
             key={app.id}
             id={`family:app:${app.id}`}
             title={app.name}
-            summary={foldSummary(states.get(app.id))}
+            summary={foldSummary(states.get(app.id), day)}
             reveal={open}
           >
             {open ? (
               <AppForm app={app} gone={!apps?.includes(app)} order={app.order} typed={typed} onDone={done} />
             ) : (
               <div className="family__app">
-                <AppLine state={states.get(app.id)} />
+                <AppLine state={states.get(app.id)} day={day} />
                 <div className="muted">{app.dataRepo}</div>
                 <RepoLine app={app} dbName={states.get(app.id)?.dbName} repos={repos} onWrite={writeRepo} />
 
@@ -174,12 +176,12 @@ export function Family() {
  * Состояние среза приложения — теми же словами, что на «Линии» (Р-13):
  * прочитан — свежесть; нет — строка состояния чтения.
  */
-function AppLine({ state }: { state: AppState | undefined }) {
+function AppLine({ state, day }: { state: AppState | undefined; day: DateStr }) {
   if (!state) return null
-  const line = stateLine(state)
+  const line = stateLine(state, day)
   return (
     <>
-      {state.seen && <div className="muted">{freshness(state.seen.summary)}</div>}
+      {state.seen && <div className="muted">{freshness(state.seen.summary, day)}</div>}
       {line && <div className={isCalm(state) ? 'muted' : 'error'}>{line}</div>}
     </>
   )

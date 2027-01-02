@@ -22,7 +22,7 @@ import { calls, callsBrief, noCallsText, STALE_TITLE, staleBrief, type CallItem 
 import { splitRows, type BlockRow } from '../view/block.ts'
 import { ASLEEP_TITLE, divide, EMPTY_TITLE, isNothingLive, placedBrief, type Division, type Placed } from '../view/division.ts'
 import { CHOICES, screenPeriod, type Choice } from '../view/periods.ts'
-import { shortDate } from '../view/values.ts'
+import { dayWithYear } from '../view/values.ts'
 
 /** Лимит знаков одного сообщения Bot API. Считаем по разметке — с запасом. */
 export const MESSAGE_LIMIT = 4096
@@ -89,7 +89,7 @@ function header(input: MessageInput, allBadToken: boolean): string {
     const left = daysBetween(input.today, input.tokenExpires)
     if (left >= 0 && left <= WARN_DAYS) {
       lines.push(
-        `Токен бота истекает ${shortDate(input.tokenExpires)} — выпусти новый и впиши в секрет ${READ_TOKEN_SECRET}.`,
+        `Токен бота истекает ${dayWithYear(input.tokenExpires, input.today)} — выпусти новый и впиши в секрет ${READ_TOKEN_SECRET}.`,
       )
     }
   }
@@ -110,13 +110,14 @@ function callLines(head: string, items: readonly CallItem[]): string[] {
 /**
  * «Зовут» — как на экране: снаружи кто зовёт по свежим срезам и одной строкой
  * давние (Р-42), внутри пункты — сначала свежих, затем давних с днём расчёта.
+ * `unread` — чьи срезы не прочитались: из них «не зовут» не следует (Р-63).
  */
-function callsSection(apps: readonly App[], latest: ReadonlyMap<string, Summary>, today: DateStr): string | null {
-  const calling = calls(apps, latest, today)
+function callsSection(apps: readonly App[], latest: ReadonlyMap<string, Summary>, today: DateStr, unread: readonly App[]): string | null {
+  const calling = calls(apps, latest, today, unread)
   if (!calling.anySeen) return null
 
   const { groups, stale } = calling
-  const outside = [groups.length > 0 ? `<b>Зовут</b>: ${escapeHtml(callsBrief(calling))}` : `<b>Зовут</b>\n${noCallsText(calling)}`]
+  const outside = [groups.length > 0 ? `<b>Зовут</b>: ${escapeHtml(callsBrief(calling))}` : `<b>Зовут</b>\n${escapeHtml(noCallsText(calling))}`]
   if (stale.length > 0) outside.push(`${STALE_TITLE}: ${escapeHtml(staleBrief(stale))}`)
 
   const inside = groups.flatMap((group) => callLines(`<b>${escapeHtml(group.app.name)}</b>`, group.items))
@@ -226,12 +227,14 @@ export function botMessage(input: MessageInput): MessagePart[] {
   const apps = reads.map((read) => read.app)
   const latest = new Map<string, Summary>()
   for (const read of reads) if (read.kind === 'read') latest.set(read.app.id, read.summary)
+  // «Срез не отдаёт» — дело приложения, не сбой (Р-48).
+  const unread = reads.flatMap((read) => (read.kind === 'failed' && !read.notGiven ? [read.app] : []))
   const division = divide(apps, latest, screenPeriod(input.choice, input.today))
 
   const sections = [header(input, allBadToken)]
   if (reads.length === 0) sections.push('В списке для бота нет приложений.')
   if (!allBadToken) {
-    const called = callsSection(apps, latest, input.today)
+    const called = callsSection(apps, latest, input.today, unread)
     if (called) sections.push(called)
     for (const placed of division.live) sections.push(...appSections(placed))
     for (const read of reads) {
@@ -241,8 +244,7 @@ export function botMessage(input: MessageInput): MessagePart[] {
     if (groups) sections.push(groups)
   }
   sections.push(link(input.summaryUrl, `Открыть «${input.title}»`))
-  const allRead = reads.every((read) => read.kind === 'read' || read.notGiven)
-  return pack(sections, isNothingLive(division) && allRead)
+  return pack(sections, isNothingLive(division) && unread.length === 0)
 }
 
 /** Сообщение, когда список приложений не читается (Р-29). */

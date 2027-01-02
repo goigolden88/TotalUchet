@@ -250,12 +250,25 @@ describe('слова старого отрезка — без совета (Р-5
 
 describe('свежесть', () => {
   it('посчитано и по записям по', () => {
-    expect(freshness(summaryOn('2026-09-24'))).toBe('посчитано 24.09 · по записям по 23.09')
+    expect(freshness(summaryOn('2026-09-24'), '2026-09-24')).toBe('посчитано 24.09 · по записям по 23.09')
   })
 
   it('записей нет — так и сказано', () => {
-    expect(freshness(buildSummary(shelfSummary({ sessions: [], books: [] }, '2026-09-24'), {}, '2026-09-24'))).toBe(
+    expect(freshness(buildSummary(shelfSummary({ sessions: [], books: [] }, '2026-09-24'), {}, '2026-09-24'), '2026-09-24')).toBe(
       'посчитано 24.09 · записей нет',
     )
+  })
+  it('прошлого года — с годом; расчёт в январе по декабрьским записям — год только у них (Р-63)', () => {
+    expect(freshness(summaryOn('2026-09-24'), '2027-01-02')).toBe('посчитано 24.09.2026 · по записям по 23.09.2026')
+    expect(freshness({ ...summaryOn('2026-09-24'), computedOn: '2027-01-02' }, '2027-01-02')).toBe('посчитано 02.01 · по записям по 23.09.2026')
+  })
+
+  it('слова отрезка: срез прошлого года, где отрезка нет, и неделя через Новый год (Р-63)', () => {
+    const january = (id: 'thisWeek' | 'lastMonth') => screenPeriod(id, '2027-01-02')
+    expect(findPeriod(summaryOn('2026-09-24'), january('thisWeek'))).toMatchObject({ text: 'не известно: срез посчитан 24.09.2026, этой недели в нём нет' })
+    expect(findPeriod(summaryOn('2026-12-31'), january('thisWeek'))).toMatchObject({ going: 'идёт, по 31.12.2026' })
+    expect(findPeriod(summaryOn('2026-12-31'), january('lastMonth'))).toMatchObject({
+      going: 'Месяц закончился 31.12.2026, а посчитан не до конца — открой приложение с сетью',
+    })
   })
 })

@@ -8,6 +8,7 @@
  * считает (Я-15). Без React.
  */
 
+import { ordered } from '../app/apps.ts'
 import type { App, Seen } from '../app/model.ts'
 import { stored, type AppState } from '../reading/refresh.ts'
 import type { Summary } from '../shared/core/summary.ts'
@@ -39,16 +40,28 @@ export function latestOf(states: ReadonlyMap<string, AppState>): Map<string, Sum
   return latest
 }
 
+/**
+ * Чьи срезы ни разу не прочитались — одно на «ничего нет» и «Зовут» (Р-48,
+ * Р-63); `null` — чей-то первый срез ещё читается: выводов из его отсутствия нет.
+ */
+export function unreadNow(
+  apps: readonly App[],
+  states: ReadonlyMap<string, AppState>,
+  { reading, noToken }: ReadingNow,
+): App[] | null {
+  const unseen = ordered(apps).filter((app) => !states.get(app.id)?.seen)
+  return reading > 0 && unseen.length > 0 ? null : unreadApps(unseen, states, noToken)
+}
+
 /** Нынешний отрезок — по последним срезам. */
 export function pictureNow(
   apps: readonly App[],
   states: ReadonlyMap<string, AppState>,
   screen: ScreenPeriod,
-  { reading, noToken }: ReadingNow,
+  now: ReadingNow,
 ): Picture {
   const division = divide(apps, latestOf(states), screen)
-  // Чей-то первый срез ещё читается — «ничего нет» сказать рано.
-  const unread = reading > 0 && division.unseen.length > 0 ? null : unreadApps(division.unseen, states, noToken)
+  const unread = unreadNow(apps, states, now)
   return { kind: 'now', states, division, nothingLive: unread ? nothingLiveText(division, unread) : '', noSlice: [] }
 }
 

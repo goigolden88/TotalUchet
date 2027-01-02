@@ -14,6 +14,7 @@ import { lastSeen, remember } from './seen.ts'
 /** Выдуманные приложение, репозиторий и срезы (Р-01). */
 const APP = { id: '01JAPP0000000000000000000A', dataRepo: 'someone/shelf-data' }
 const TOKEN = 'fake-read-token'
+const TODAY = '2026-09-24'
 
 function fileOn(day: string) {
   return summaryFile(buildSummary(shelfSummary({ sessions: [], books: [] }, day), {}, day))
@@ -43,7 +44,7 @@ describe('обновление приложения — чтение и архи
     expect(state.status).toBe('fresh')
     expect(state.seen?.id).toBe(seenId(APP.id, '2026-09-24'))
     expect(await db.count('seen')).toBe(1)
-    expect(stateLine(state)).toBe('')
+    expect(stateLine(state, TODAY)).toBe('')
   })
 
   it('тот же срез второй раз — та же запись, новый readAt (Р-11)', async () => {
@@ -67,12 +68,12 @@ describe('обновление приложения — чтение и архи
     const state = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}, { offline: true }).fetch, now })
     expect(state.status).toBe('offline')
     expect(state.seen?.computedOn).toBe('2026-09-22')
-    expect(stateLine(state)).toMatch(/^прочитан 22\.09.*, сейчас нет связи$/)
+    expect(stateLine(state, TODAY)).toMatch(/^прочитан 22\.09.*, сейчас нет связи$/)
   })
 
   it('без сети и без архива — так и сказано', async () => {
     const state = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}, { offline: true }).fetch, now })
-    expect(stateLine(state)).toBe('нет связи, срез ещё не читали')
+    expect(stateLine(state, TODAY)).toBe('нет связи, срез ещё не читали')
   })
 
   it('кривой срез — слова ядра, ниже — последний увиденный', async () => {
@@ -81,7 +82,7 @@ describe('обновление приложения — чтение и архи
     const state = await refreshApp(APP, TOKEN, { fetch: fakeGitHub(broken).fetch, now })
     expect(state.status).toBe('broken')
     expect(state.seen?.computedOn).toBe('2026-09-23')
-    expect(stateLine(state)).toContain('; ниже — срез, прочитан')
+    expect(stateLine(state, TODAY)).toContain('; ниже — срез, прочитан')
   })
 
   it('dbName из meta.json — в состоянии; без meta.json — null; не дочитали — нет (Р-34)', async () => {
@@ -209,31 +210,38 @@ describe('ошибки приложения при чтении (Р-58)', () => 
 describe('итог у свёрнутого блока (Р-13)', () => {
   it('прочитан — «посчитано ДД.ММ»', async () => {
     const state = await refreshApp(APP, TOKEN, { fetch: fakeGitHub(repoWith('2026-09-24')).fetch, now })
-    expect(brief(state)).toEqual({ text: 'посчитано 24.09', error: false })
+    expect(brief(state, TODAY)).toEqual({ text: 'посчитано 24.09', error: false })
   })
 
   it('без summary.json — «срез не отдаёт», не ошибка', async () => {
     const state = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({ [APP.dataRepo]: { files: {} } }).fetch, now })
-    expect(brief(state)).toEqual({ text: NOT_GIVEN, error: false })
+    expect(brief(state, TODAY)).toEqual({ text: NOT_GIVEN, error: false })
   })
 
   it('нет доступа и кривой срез — «не прочитан», ошибкой', async () => {
     const denied = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}).fetch, now })
-    expect(brief(denied)).toEqual({ text: 'не прочитан', error: true })
+    expect(brief(denied, TODAY)).toEqual({ text: 'не прочитан', error: true })
     const broken = { [APP.dataRepo]: { files: { 'summary.json': '{"format":1}' } } }
-    expect(brief(await refreshApp(APP, TOKEN, { fetch: fakeGitHub(broken).fetch, now }))?.error).toBe(true)
+    expect(brief(await refreshApp(APP, TOKEN, { fetch: fakeGitHub(broken).fetch, now }), TODAY)?.error).toBe(true)
   })
 
   it('без сети — когда посчитан увиденный; не видели — пусто', async () => {
     const empty = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}, { offline: true }).fetch, now })
-    expect(brief(empty)).toBeUndefined()
+    expect(brief(empty, TODAY)).toBeUndefined()
     await refreshApp(APP, TOKEN, { fetch: fakeGitHub(repoWith('2026-09-22')).fetch, now })
     const cut = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}, { offline: true }).fetch, now })
-    expect(brief(cut)).toEqual({ text: 'посчитано 22.09', error: false })
+    expect(brief(cut, TODAY)).toEqual({ text: 'посчитано 22.09', error: false })
+  })
+
+  it('день другого года — с годом: и расчёта, и прочтения (Р-63)', async () => {
+    await refreshApp(APP, TOKEN, { fetch: fakeGitHub(repoWith('2026-09-22')).fetch, now: () => '2026-09-22T12:00:00.000Z' })
+    const cut = await refreshApp(APP, TOKEN, { fetch: fakeGitHub({}, { offline: true }).fetch, now })
+    expect(brief(cut, '2027-01-02')?.text).toBe('посчитано 22.09.2026')
+    expect(stateLine(cut, '2027-01-02')).toMatch(/^прочитан 22\.09\.2026 \d\d:\d\d, сейчас нет связи$/)
   })
 
   it('не читали и в архиве пусто — пусто', () => {
-    expect(brief(undefined)).toBeUndefined()
-    expect(brief(stored(undefined))).toBeUndefined()
+    expect(brief(undefined, TODAY)).toBeUndefined()
+    expect(brief(stored(undefined), TODAY)).toBeUndefined()
   })
 })

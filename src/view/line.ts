@@ -30,11 +30,11 @@ import type { Grain, Summary } from '../shared/core/summary.ts'
 import { earliest, latestFirst } from './archive.ts'
 import { STALE_AFTER_DAYS } from './attention.ts'
 import { rowState } from './block.ts'
-import { NOTHING_LIVE } from './division.ts'
+import { NO_SLICE_ANYWHERE, NOTHING_LIVE } from './division.ts'
 import { PAST_LENGTH } from './past.ts'
 import { findPeriod, periodHref, periodName, periodTitle, shortNote, type ScreenPeriod } from './periods.ts'
 import { statesOn, type Archive } from './picture.ts'
-import { formatValue, shortDate } from './values.ts'
+import { dayWithYear, formatValue } from './values.ts'
 
 // ─── Впереди ───────────────────────────────────────────────────────────────
 
@@ -130,7 +130,7 @@ export function plansAhead(apps: readonly App[], latest: ReadonlyMap<string, Sum
     if (!summary || !list) continue
     isGiven = true
     const isStale = daysBetween(summary.computedOn, today) > STALE_AFTER_DAYS
-    const stale = isStale ? `по срезу от ${shortDate(summary.computedOn)}` : ''
+    const stale = isStale ? `по срезу от ${dayWithYear(summary.computedOn, today)}` : ''
     for (const { key, name, when, link } of list.items) {
       if (!stillAhead(when, today)) continue
       plans.push({ when, row: { id: `${app.id}:${key}`, app: app.name, name, href: openLink(app.site, link), stale } })
@@ -154,9 +154,6 @@ export const PAST_WEEKS = 4
 
 /** Сколько закончившихся месяцев на линии — на глубину «Как было». */
 export const PAST_MONTHS = PAST_LENGTH.month
-
-/** Среза нет ни у одного приложения: не известно, а не ноль. */
-export const NO_SLICE_ANYWHERE = 'Не известно: среза нет ни у кого.'
 
 /** Приложение в узле одной строкой: `more` — сколько у него ещё строк, где есть что показать. */
 export type PastRow = { id: string; app: string; label: string; value: string; more: number; note: string }

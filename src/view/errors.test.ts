@@ -72,6 +72,12 @@ describe('«Ошибки приложений» — что показать (Р-
     expect(only({ a: phone, b: laptop }).facts).toBe('#/entries · 12 раз · с 23.12 по 24.12 · сборка 20.12 09:05 · Android, Chrome; Windows, Edge')
   })
 
+  it('январь: дни и сборка прошлого года — с годом (Р-63)', () => {
+    const states = read([SHELF, { s: device('Android, Chrome', [error({ first: iso('2026-12-24T10:00'), at: iso('2027-01-01T10:00') })]) }])
+    const [found] = errorGroups(APPS, states, {}, Date.parse(iso('2027-01-02T12:00')))
+    expect(found?.items[0]?.facts).toBe('#/entries · с 24.12.2026 по 01.01 · сборка 20.12.2026 09:05 · Android, Chrome')
+  })
+
   it('непонятное время и пустая сборка — без них, а ошибка видна', () => {
     expect(only({ s: device('Android, Chrome', [error({ at: 'вчера', built: '' })]) }).facts).toBe('#/entries · Android, Chrome')
   })

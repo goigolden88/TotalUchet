@@ -13,7 +13,7 @@ import { isCalm, stateLine, type AppState } from '../reading/refresh.ts'
 import { HOLE } from './past.ts'
 import { findPeriod, freshness, isOld, type ScreenPeriod } from './periods.ts'
 import { rowChoices, type RowChoice } from './rows.ts'
-import { formatValue, shortDate, type ValueText } from './values.ts'
+import { dayWithYear, formatValue, type ValueText } from './values.ts'
 
 /** Подписи по архиву: id приложения → ключ → подпись. */
 export type ArchiveLabels = ReadonlyMap<string, ReadonlyMap<string, string>>
@@ -71,7 +71,7 @@ function appView(
     view.notes.push({ text: '…', calm: true })
     return view
   }
-  const line = stateLine(state)
+  const line = stateLine(state, screen.today)
   if (line) view.notes.push({ text: line, calm: isCalm(state) })
 
   const old = isOld(screen)
@@ -80,7 +80,7 @@ function appView(
     if (old && !line) view.notes.push({ text: HOLE[screen.grain].one, calm: true })
     return view
   }
-  view.fresh = freshness(summary)
+  view.fresh = freshness(summary, screen.today)
 
   const choices = rowChoices(summary)
   const inSlice = new Set(choices.map((choice) => choice.key))
@@ -113,7 +113,7 @@ function appView(
       view.rows.push({
         kind: 'absent',
         key,
-        text: `${label} — в срезе от ${shortDate(summary.computedOn)} этой строки нет ни в одном отрезке`,
+        text: `${label} — в срезе от ${dayWithYear(summary.computedOn, screen.today)} этой строки нет ни в одном отрезке`,
         fix: true,
       })
     } else if (!periodSaid) {

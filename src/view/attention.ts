@@ -8,13 +8,17 @@
  * в «Давно не проверялось», а «не зовут» говорится только по свежим (Р-42).
  * Делится здесь — одинаково для «Линии» и бота. Давний срез без пунктов
  * здесь не назван: его приложение называет «Давно не открывали» (Р-45).
+ *
+ * Чей срез ни разу не прочитался, тот, может быть, и зовёт: «не зовут» —
+ * только о прочитанных, а он назван рядом (Р-63).
  */
 
 import { daysBetween, type DateStr } from '../shared/core/dates.ts'
 import type { Attention, Summary } from '../shared/core/summary.ts'
 import { ordered, openLink } from '../app/apps.ts'
 import type { App } from '../app/model.ts'
-import { formatNumber, shortDate } from './values.ts'
+import { unreadText } from './division.ts'
+import { dayWithYear, formatNumber } from './values.ts'
 
 /** Срез давний, если с дня расчёта прошло больше стольких дней; ровно столько — ещё свежий (Р-42). */
 export const STALE_AFTER_DAYS = 7
@@ -28,7 +32,7 @@ export type CallItem = {
   label: string
   /** Счёт словами; `null` у хозяина — пусто. */
   count: string
-  /** «за ДД.ММ» — к какому дню относится. */
+  /** «за ДД.ММ» — к какому дню относится; другого года — с годом. */
   day: string
   basis: string
   /** Адрес экрана приложения: сайт и путь хеш-роутинга. */
@@ -37,7 +41,7 @@ export type CallItem = {
 
 export type CallGroup = { app: App; items: CallItem[] }
 
-/** Приложение с давним срезом и пунктами в нём: день расчёта — «ДД.ММ». */
+/** Приложение с давним срезом и пунктами в нём: день расчёта — «ДД.ММ», другого года — с годом. */
 export type StaleGroup = CallGroup & { computedOn: string }
 
 export type Calls = {
@@ -52,21 +56,31 @@ export type Calls = {
    * блок не показывается, состояние чтения говорит у каждого приложения.
    */
   anySeen: boolean
+  /** Чьи срезы ни разу не прочитались (Р-63); `null` — чей-то первый ещё читается, и «не зовут» говорить рано. */
+  unread: readonly App[] | null
 }
 
-function item(app: App, attention: Attention): CallItem {
+function item(app: App, attention: Attention, today: DateStr): CallItem {
   return {
     key: attention.key,
     label: attention.label,
     count: attention.count === null ? '' : formatNumber(attention.count),
-    day: `за ${shortDate(attention.day)}`,
+    day: `за ${dayWithYear(attention.day, today)}`,
     basis: attention.basis,
     href: openLink(app.site, attention.link),
   }
 }
 
-/** Кто зовёт на сегодня — по последним увиденным срезам: `latest` — срез по id приложения. */
-export function calls(apps: readonly App[], latest: ReadonlyMap<string, Summary>, today: DateStr): Calls {
+/**
+ * Кто зовёт на сегодня — по последним увиденным срезам: `latest` — срез по id
+ * приложения, `unread` — кого не прочитали (`unreadNow`, у бота — итоги чтения).
+ */
+export function calls(
+  apps: readonly App[],
+  latest: ReadonlyMap<string, Summary>,
+  today: DateStr,
+  unread: readonly App[] | null,
+): Calls {
   const groups: CallGroup[] = []
   const stale: StaleGroup[] = []
   let anyFresh = false
@@ -77,23 +91,26 @@ export function calls(apps: readonly App[], latest: ReadonlyMap<string, Summary>
     anySeen = true
     const isStale = daysBetween(summary.computedOn, today) > STALE_AFTER_DAYS
     if (!isStale) anyFresh = true
-    const items = summary.attention.map((one) => item(app, one))
+    const items = summary.attention.map((one) => item(app, one, today))
     if (items.length === 0) continue
-    if (isStale) stale.push({ app, items, computedOn: shortDate(summary.computedOn) })
+    if (isStale) stale.push({ app, items, computedOn: dayWithYear(summary.computedOn, today) })
     else groups.push({ app, items })
   }
-  return { groups, stale, anyFresh, anySeen }
+  return { groups, stale, anyFresh, anySeen, unread }
 }
 
-/** Фраза вместо пунктов, когда по свежим срезам никто не зовёт. */
-export function noCallsText({ anyFresh }: Calls): string {
-  return anyFresh ? 'Приложения сейчас не зовут.' : 'Не известно: приложения давно не открывали.'
+/** Фраза вместо пунктов, когда по свежим срезам никто не зовёт. Имена в ней — как вписаны: боту — экранировать. */
+export function noCallsText({ anyFresh, unread }: Calls): string {
+  if (unread === null) return 'Срезы ещё читаются.'
+  if (unread.length === 0) return anyFresh ? 'Приложения сейчас не зовут.' : 'Не известно: приложения давно не открывали.'
+  return `${anyFresh ? 'Не зовут — из прочитанных.' : 'Не известно: прочитанные давно не открывали.'} ${unreadText(unread)}`
 }
 
-/** Итог у свёрнутого «Зовут»: имена зовущих, «не зовут» или «не известно». */
-export function callsBrief({ groups, anyFresh }: Calls): string {
+/** Итог у свёрнутого «Зовут»: имена зовущих, «не зовут» — только когда прочитаны все, — или «не известно». */
+export function callsBrief({ groups, anyFresh, unread }: Calls): string {
   if (groups.length > 0) return groups.map((group) => group.app.name).join(', ')
-  return anyFresh ? 'не зовут' : 'не известно'
+  if (unread === null) return 'ещё читаются'
+  return anyFresh && unread.length === 0 ? 'не зовут' : 'не известно'
 }
 
 /** Давние одной строкой: «Полка (20.10), Пруд (18.10)». */
