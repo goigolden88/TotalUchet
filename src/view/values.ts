@@ -7,7 +7,7 @@
  * числа, а не досчёт (Я-26).
  */
 
-import { plural, type DateStr } from '../shared/core/dates.ts'
+import { plural, toDateStr, type DateStr } from '../shared/core/dates.ts'
 import type { Unit, Value, Verdict } from '../shared/core/summary.ts'
 
 const MINUTES_PER_HOUR = 60
@@ -89,15 +89,21 @@ export function formatValue(value: Value): ValueText {
   return { text: formatAmount(value.n, value.unit), muted: false }
 }
 
-/** `2026-09-07` → «07.09»: дни свежести и «за ДД.ММ». */
+/** `2026-09-07` → «07.09» — без года: где он стоит рядом. Сам по себе день пишет `dayWithYear`. */
 export function shortDate(day: DateStr): string {
   return `${day.slice(8, 10)}.${day.slice(5, 7)}`
 }
 
-/** ISO-время → «07.09 14:05»: когда прочитан срез. */
-export function shortDateTime(iso: string): string {
+/** «20.10», а день другого года — «20.10.2025» (Р-63): свежесть, «за ДД.ММ», «идёт, по». */
+export function dayWithYear(day: DateStr, today: DateStr): string {
+  const year = day.slice(0, 4)
+  return year === today.slice(0, 4) ? shortDate(day) : `${shortDate(day)}.${year}`
+}
+
+/** ISO-время → «07.09 14:05», у другого года — с годом: когда прочитан срез. */
+export function shortDateTime(iso: string, today: DateStr): string {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return iso
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(at.getDate())}.${pad(at.getMonth() + 1)} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+  return `${dayWithYear(toDateStr(at), today)} ${pad(at.getHours())}:${pad(at.getMinutes())}`
 }

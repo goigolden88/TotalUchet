@@ -60,7 +60,7 @@ export type Block = { freshness: string; body: BlockBody; lists: NameList[] }
 
 /** Блок среза на отрезке экрана: строки и списки — в порядке хозяина, без сортировки. */
 export function appBlock(summary: Summary, screen: ScreenPeriod): Block {
-  return { freshness: freshness(summary), body: blockBody(summary, screen), lists: summary.lists ?? [] }
+  return { freshness: freshness(summary, screen.today), body: blockBody(summary, screen), lists: summary.lists ?? [] }
 }
 
 function blockBody(summary: Summary, screen: ScreenPeriod): BlockBody {

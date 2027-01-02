@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import type { App, Bundle } from '../app/model.ts'
 import { brief, isCalm, stateLine, type AppState } from '../reading/refresh.ts'
+import type { DateStr } from '../shared/core/dates.ts'
 import type { Grain, NameList } from '../shared/core/summary.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { foldSummary } from '../ui/reading.tsx'
@@ -54,13 +55,13 @@ export function PeriodBlocks({
 
       {nothingLive && <p className="muted period">{nothingLive}</p>}
       {division.live.map(({ app, block, beside }) => (
-        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grain={screen.grain} beside={beside} />
+        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grain={screen.grain} today={screen.today} beside={beside} />
       ))}
       {division.unseen.map((app) => (
-        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={null} grain={screen.grain} />
+        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={null} grain={screen.grain} today={screen.today} />
       ))}
-      <QuietGroup id="summary:empty" title={EMPTY_TITLE} placed={division.empty} states={states} grain={screen.grain} />
-      <QuietGroup id="summary:asleep" title={ASLEEP_TITLE} placed={division.asleep} states={states} grain={screen.grain} />
+      <QuietGroup id="summary:empty" title={EMPTY_TITLE} placed={division.empty} states={states} grain={screen.grain} today={screen.today} />
+      <QuietGroup id="summary:asleep" title={ASLEEP_TITLE} placed={division.asleep} states={states} grain={screen.grain} today={screen.today} />
       {noSlice.length > 0 && (
         <Fold id="summary:noslice" title={NO_SLICE_TITLE} summary={noSlice.map((app) => app.name).join(', ')} folded>
           <ul className="plain">
@@ -158,16 +159,18 @@ function QuietGroup({
   placed,
   states,
   grain,
+  today,
 }: {
   id: string
   title: string
   placed: readonly Placed[]
   states: ReadonlyMap<string, AppState>
   grain: Grain
+  today: DateStr
 }) {
   if (placed.length === 0) return null
   const names = placed.map((each, index) => {
-    const said = brief(states.get(each.app.id))
+    const said = brief(states.get(each.app.id), today)
     return (
       <Fragment key={each.app.id}>
         {index > 0 && ', '}
@@ -179,7 +182,7 @@ function QuietGroup({
   return (
     <Fold id={id} title={title} summary={names} folded>
       {placed.map(({ app, block }) => (
-        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grain={grain} grouped />
+        <AppBlock key={app.id} app={app} state={states.get(app.id)} block={block} grain={grain} today={today} grouped />
       ))}
     </Fold>
   )
@@ -196,6 +199,7 @@ function AppBlock({
   state,
   block,
   grain,
+  today,
   beside = '',
   grouped = false,
 }: {
@@ -203,15 +207,16 @@ function AppBlock({
   state: AppState | undefined
   block: Block | null
   grain: Grain
+  today: DateStr
   beside?: string
   grouped?: boolean
 }) {
-  const line = state ? stateLine(state) : ''
+  const line = state ? stateLine(state, today) : ''
   const body = block?.body
   const { shown, rest } =
     body?.kind !== 'rows' ? { shown: [], rest: null } : grouped ? { shown: body.rows, rest: null } : splitRows(body.rows)
   return (
-    <Fold id={`summary:app:${app.id}`} title={app.name} summary={foldSummary(state)} sub={grouped}>
+    <Fold id={`summary:app:${app.id}`} title={app.name} summary={foldSummary(state, today)} sub={grouped}>
       {block && <p className="muted">{block.freshness}</p>}
       {line && <p className={state && isCalm(state) ? 'muted' : 'error'}>{line}</p>}
       {!state && <p className="muted">…</p>}

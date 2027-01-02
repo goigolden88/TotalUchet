@@ -10,11 +10,10 @@
 import { ordered } from '../app/apps.ts'
 import type { App } from '../app/model.ts'
 import type { AppState } from '../reading/refresh.ts'
-import type { DateStr } from '../shared/core/dates.ts'
 import type { Summary } from '../shared/core/summary.ts'
 import { appBlock, hasLiveRow, type Block } from './block.ts'
 import { findPeriod, type ScreenPeriod } from './periods.ts'
-import { shortDate } from './values.ts'
+import { dayWithYear } from './values.ts'
 
 /** Приложения, у которых отрезок есть, а показать нечего. */
 export const EMPTY_TITLE = 'Без записей за этот отрезок'
@@ -28,7 +27,10 @@ export const NO_SLICE_TITLE = 'Среза за этот отрезок нет'
 /** Старого отрезка нет ни у одного приложения (Р-54). */
 export const NO_SLICES = 'Не известно: ни один срез этого отрезка не сохранился.'
 
-/** Живых нет ни одного, и не прочитанных нет. */
+/** Среза за отрезок нет ни у одного приложения: не известно, а не ноль (Р-55, Р-63). */
+export const NO_SLICE_ANYWHERE = 'Не известно: среза нет ни у кого.'
+
+/** Живых нет ни одного, пустой есть, и не прочитанных нет. */
 export const NOTHING_LIVE = 'За этот отрезок ни в одном приложении ничего нет.'
 
 /**
@@ -84,7 +86,7 @@ function withIllness(live: readonly Placed[], latest: ReadonlyMap<string, Summar
     const summary = latest.get(app.id)
     if (!row || !summary) continue
     const view = findPeriod(summary, screen)
-    const upTo = view.found && view.upTo !== null ? `, по ${shortDate(view.upTo)}` : ''
+    const upTo = view.found && view.upTo !== null ? `, по ${dayWithYear(view.upTo, screen.today)}` : ''
     const past = row.past === '' ? '' : ` · ${row.past}`
     const beside = `${row.label}: ${row.value.text}${past} («${app.name}»${upTo})`
     return live.map((each) => (each.app.id === app.id ? each : { ...each, beside }))
@@ -92,7 +94,10 @@ function withIllness(live: readonly Placed[], latest: ReadonlyMap<string, Summar
   return [...live]
 }
 
-/** Сказать «ничего нет» есть из чего: живых нет, а хоть один срез увиден (Я-21). */
+/**
+ * Живых нет, а хоть один срез увиден (Я-21). По нему бот молчит звуком
+ * (Р-48); одни спящие — тоже «да», а слова при этом другие — `nothingLiveText`.
+ */
 export function isNothingLive({ live, empty, asleep }: Division): boolean {
   return live.length === 0 && empty.length + asleep.length > 0
 }
@@ -116,11 +121,21 @@ export function unreadApps(
   return unread
 }
 
-/** Слова «ничего нет» — только о прочитанных: остальные названы (Р-48). Сказать нечего — пусто. */
+/** «Не прочитаны: Полка, Пруд.» — имена одной фразой: в «ничего нет» и в «не зовут» (Р-48, Р-63). */
+export function unreadText(unread: readonly App[]): string {
+  return `Не прочитаны: ${unread.map((app) => app.name).join(', ')}.`
+}
+
+/**
+ * Слова, когда живых нет. «Ничего нет» — только если чей-то срез с этим
+ * отрезком есть и он пустой; отрезка нет ни в одном — «не известно» (Р-63).
+ * Не прочитанные названы (Р-48). Сказать нечего — пусто.
+ */
 export function nothingLiveText(division: Division, unread: readonly App[]): string {
   if (!isNothingLive(division)) return ''
+  if (division.empty.length === 0) return unread.length === 0 ? NO_SLICE_ANYWHERE : `${NO_SLICE_ANYWHERE} ${unreadText(unread)}`
   if (unread.length === 0) return NOTHING_LIVE
-  return `За этот отрезок ничего нет ни в одном прочитанном приложении. Не прочитаны: ${unread.map((app) => app.name).join(', ')}.`
+  return `За этот отрезок ничего нет ни в одном прочитанном приложении. ${unreadText(unread)}`
 }
 
 /** «Полка», у спящего — «Полка — с 20.10». */
@@ -131,10 +146,4 @@ export function placedName({ app, since }: Placed): string {
 /** Группа одной строкой: «Полка — с 20.10, Пруд — с 18.10». */
 export function placedBrief(placed: readonly Placed[]): string {
   return placed.map(placedName).join(', ')
-}
-
-/** «20.10», а день другого года — «20.10.2025». */
-function dayWithYear(day: DateStr, today: DateStr): string {
-  const year = day.slice(0, 4)
-  return year === today.slice(0, 4) ? shortDate(day) : `${shortDate(day)}.${year}`
 }

@@ -91,8 +91,8 @@ describe('подсказка под выбором', () => {
 
   it('выбранный день — сегодня: сводка завтра; был вчера — уже следующая неделя', () => {
     expect(lastDayHint('saturday', '2026-12-26')).toContain('с 21.12, по субботу 26.12')
-    expect(lastDayHint('saturday', '2026-12-27')).toContain('с 28.12, по субботу 02.01')
-    expect(lastDayHint('sunday', '2026-12-28')).toContain('28.12–03.01')
+    expect(lastDayHint('saturday', '2026-12-27')).toContain('с 28.12, по субботу 02.01.2027')
+    expect(lastDayHint('sunday', '2026-12-28')).toContain('28.12–03.01.2027')
   })
 
   it('обещанный день — тот, в который бот и шлёт', () => {

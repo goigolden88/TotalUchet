@@ -91,6 +91,28 @@ export function checkAnswer(input: AnswerInput, today: DateStr): AnswerChecked {
   return { ok: true, fields: { day, from, to, question: input.question.trim(), text, apps } }
 }
 
+/** Раньше этого года записей, о которых спрашивают ИИ, не бывает: год недобран — «0202». */
+export const YEAR_MIN = 2000
+
+/** На сколько лет вперёд период ещё не странный: план на следующий год. */
+export const YEARS_AHEAD = 1
+
+/** Поле периода со странным годом. */
+export type OddYear = { field: 'from' | 'to'; text: string }
+
+/**
+ * Годы периода, похожие на опечатку (Р-63): дата верная, поэтому это вопрос,
+ * а не отказ. Сохранённое не правится — спросить надо до записи.
+ */
+export function oddYears(period: Pick<Answer, 'from' | 'to'>, today: DateStr): OddYear[] {
+  const max = Number(today.slice(0, 4)) + YEARS_AHEAD
+  const names = { from: 'С', to: 'По' } as const
+  return (['from', 'to'] as const).flatMap((field) => {
+    const year = Number(period[field].slice(0, 4))
+    return year < YEAR_MIN || year > max ? [{ field, text: `«${names[field]}» — ${formatDateLoose(period[field])}` }] : []
+  })
+}
+
 const amount = (n: number) => n.toLocaleString('ru-RU')
 const signs = (n: number) => `${amount(n)} ${plural(n, ['знак', 'знака', 'знаков'])}`
 

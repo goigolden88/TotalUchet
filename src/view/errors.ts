@@ -8,10 +8,10 @@
 import { ordered } from '../app/apps.ts'
 import type { App } from '../app/model.ts'
 import type { AppErrors } from '../reading/read.ts'
-import { plural } from '../shared/core/dates.ts'
+import { plural, toDateStr, type DateStr } from '../shared/core/dates.ts'
 import { gatherErrors, isHidden, type FamilyError } from '../shared/core/errors.ts'
 import { parseRepo } from '../shared/core/github.ts'
-import { formatNumber, shortDateTime } from './values.ts'
+import { dayWithYear, formatNumber, shortDateTime } from './values.ts'
 
 export const ERRORS_TITLE = 'Ошибки приложений'
 
@@ -41,11 +41,12 @@ export type ErrorGroup = { app: App; items: ErrorItem[] }
 
 /** Ошибки по приложениям в порядке «Семьи», без скрытых; показывать нечего — приложения здесь нет. */
 export function errorGroups(apps: readonly App[], read: Read, hidden: HiddenErrors, now: number): ErrorGroup[] {
+  const today = toDateStr(new Date(now))
   return ordered(apps).flatMap((app) => {
     const seen = new Set(hidden[app.id])
     const items = gatherErrors(ownFiles(app, read), now)
       .filter((error) => !isHidden(error, seen))
-      .map((error) => itemOf(app, error))
+      .map((error) => itemOf(app, error, today))
     return items.length > 0 ? [{ app, items }] : []
   })
 }
@@ -61,11 +62,11 @@ export function errorsBrief(groups: readonly ErrorGroup[]): string {
   return groups.map(({ app, items }) => `${app.name} · ${formatNumber(items.length)}`).join(', ')
 }
 
-function itemOf(app: App, error: FamilyError): ErrorItem {
+function itemOf(app: App, error: FamilyError, today: DateStr): ErrorItem {
   const { kind, message, where, count, quiet, marks } = error
   const times = `${formatNumber(count)} ${plural(count, ['раз', 'раза', 'раз'])}`
-  const days = daysText(error)
-  const built = error.built && shortDateTime(error.built)
+  const days = daysText(error, today)
+  const built = error.built && shortDateTime(error.built, today)
   const devices = error.devices.join('; ')
   const facts = [where, count > 1 && times, days, built && `сборка ${built}`, devices]
   const lines: [string, string][] = [
@@ -81,14 +82,14 @@ function itemOf(app: App, error: FamilyError): ErrorItem {
 }
 
 /** «с 23.12 по 24.12», один день — «23.12»; непонятное время — без него. */
-function daysText({ first, last }: Pick<FamilyError, 'first' | 'last'>): string {
-  const [from, to] = [shortDay(first), shortDay(last)]
+function daysText({ first, last }: Pick<FamilyError, 'first' | 'last'>, today: DateStr): string {
+  const [from, to] = [shortDay(first, today), shortDay(last, today)]
   return from && to && from !== to ? `с ${from} по ${to}` : to || from
 }
 
-/** ISO-время → «23.12» по часам устройства. */
-function shortDay(iso: string): string {
-  return Number.isNaN(Date.parse(iso)) ? '' : shortDateTime(iso).slice(0, 5)
+/** ISO-время → «23.12» по часам устройства, у другого года — с годом. */
+function shortDay(iso: string, today: DateStr): string {
+  return Number.isNaN(Date.parse(iso)) ? '' : dayWithYear(toDateStr(new Date(iso)), today)
 }
 
 /**

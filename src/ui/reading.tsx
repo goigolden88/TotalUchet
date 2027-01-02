@@ -27,6 +27,7 @@ import { brief, keepErrors, refreshApp, stored, type AppState } from '../reading
 import { shareRepos } from '../reading/repos.ts'
 import { lastSeenAll } from '../reading/seen.ts'
 import { family } from '../shared/core/db.ts'
+import type { DateStr } from '../shared/core/dates.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import type { ErrorItem, HiddenErrors } from '../view/errors.ts'
 import type { PastLine } from '../view/line.ts'
@@ -201,8 +202,8 @@ export function useReading(): Reading {
  * Итог у свёрнутого блока приложения (Р-13): слова — `brief`, ошибка — красным.
  * Пусто — `undefined`: `Fold` тогда не ставит «·» у заголовка.
  */
-export function foldSummary(state: AppState | undefined): ReactNode {
-  const said = brief(state)
+export function foldSummary(state: AppState | undefined, today: DateStr): ReactNode {
+  const said = brief(state, today)
   if (!said) return undefined
   return said.error ? <span className="error">{said.text}</span> : said.text
 }

@@ -9,7 +9,7 @@
 
 import { summaryPeriods, type Grain, type PeriodSummary, type Summary, type SummaryPeriod } from '../shared/core/summary.ts'
 import { addDays, formatMonth, formatPeriod, isDateStr, monthOf, monthPeriod, weekPeriod, type DateStr, type Period } from '../shared/core/dates.ts'
-import { shortDate } from './values.ts'
+import { dayWithYear } from './values.ts'
 
 /** Четыре нынешних отрезка — боту и старым адресам. Место в `summaryPeriods` ядра — `index`. */
 export const CHOICES = [
@@ -136,13 +136,14 @@ function goingText(summary: Summary, period: PeriodSummary, screen: ScreenPeriod
   const { grain, to, through } = period
   const { today } = screen
   if (isOld(screen)) return behindText(summary, period, today)
-  if (today <= to) return through === null ? '' : `идёт, по ${shortDate(through)}`
+  const day = (each: DateStr) => dayWithYear(each, today)
+  if (today <= to) return through === null ? '' : `идёт, по ${day(through)}`
   const [ended, counted] = grain === 'week' ? ['Неделя закончилась', 'посчитана'] : ['Месяц закончился', 'посчитан']
   if (summary.computedOn <= to) {
-    const upTo = through !== null && through < summary.computedOn ? `только по ${shortDate(through)}` : 'не до конца'
-    return `${ended} ${shortDate(to)}, а ${counted} ${upTo} — открой приложение с сетью`
+    const upTo = through !== null && through < summary.computedOn ? `только по ${day(through)}` : 'не до конца'
+    return `${ended} ${day(to)}, а ${counted} ${upTo} — открой приложение с сетью`
   }
-  if (through !== null && through < to) return `${ended} ${shortDate(to)}, а данные только по ${shortDate(through)}`
+  if (through !== null && through < to) return `${ended} ${day(to)}, а данные только по ${day(through)}`
   return ''
 }
 
@@ -164,7 +165,7 @@ function upToDay({ computedOn }: Summary, { to, through }: PeriodSummary, today:
 function behindText(summary: Summary, period: PeriodSummary, today: DateStr): string {
   const upTo = upToDay(summary, period, today)
   if (upTo === null) return ''
-  return `${summary.computedOn <= period.to ? 'посчитано только по' : 'данные только по'} ${shortDate(upTo)}`
+  return `${summary.computedOn <= period.to ? 'посчитано только по' : 'данные только по'} ${dayWithYear(upTo, today)}`
 }
 
 /** Досчитан ли отрезок — коротко, без совета: одно на «Линию» и «Как было» (Р-51). `view` — отрезок этого среза. */
@@ -179,13 +180,13 @@ export function findPeriod(summary: Summary, screen: ScreenPeriod): PeriodView {
   )
   if (!period) {
     const what = screen.grain === 'week' ? 'этой недели' : 'этого месяца'
-    return { found: false, text: `не известно: срез посчитан ${shortDate(summary.computedOn)}, ${what} в нём нет` }
+    return { found: false, text: `не известно: срез посчитан ${dayWithYear(summary.computedOn, screen.today)}, ${what} в нём нет` }
   }
   return { found: true, period, going: goingText(summary, period, screen),upTo: upToDay(summary, period, screen.today) }
 }
 
-/** «посчитано ДД.ММ · по записям по ДД.ММ»; записей нет — так и сказано. */
-export function freshness(summary: Summary): string {
-  const edit = summary.lastEdit === null ? 'записей нет' : `по записям по ${shortDate(summary.lastEdit)}`
-  return `посчитано ${shortDate(summary.computedOn)} · ${edit}`
+/** «посчитано ДД.ММ · по записям по ДД.ММ»; день другого года — с годом, записей нет — так и сказано. */
+export function freshness(summary: Summary, today: DateStr): string {
+  const edit = summary.lastEdit === null ? 'записей нет' : `по записям по ${dayWithYear(summary.lastEdit, today)}`
+  return `посчитано ${dayWithYear(summary.computedOn, today)} · ${edit}`
 }

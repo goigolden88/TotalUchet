@@ -89,6 +89,16 @@ describe('сообщение бота — то же, что «Сводка» (Р
     expect(text([{ app: SHELF, kind: 'read', summary: quiet }])).toContain('<b>Зовут</b>\nПриложения сейчас не зовут.')
   })
 
+  it('никто не зовёт, а кого-то не прочитали — он назван; «срез не отдаёт» — нет (Р-63)', () => {
+    const shelf: AppRead = { app: SHELF, kind: 'read', summary: { ...summaryOn('2026-09-27'), attention: [] } }
+    const cart: App = { ...POND, name: 'Тележка & <Ко>' }
+    const failed = (notGiven: boolean): AppRead => ({ app: cart, kind: 'failed', text: 'GitHub ответил 500', badToken: false, notGiven })
+    const html = text([failed(false), shelf])
+    expect(html).toContain('<b>Зовут</b>\nНе зовут — из прочитанных. Не прочитаны: Тележка &amp; &lt;Ко&gt;.\n')
+    expect(html).not.toContain('сейчас не зовут')
+    expect(text([failed(true), shelf])).toContain('<b>Зовут</b>\nПриложения сейчас не зовут.')
+  })
+
   it('ни одного среза — «Зовут» молчит', () => {
     expect(text([{ app: SHELF, kind: 'failed', text: 'срез не отдаёт', badToken: false, notGiven: true }])).not.toContain('Зовут')
   })
@@ -223,6 +233,12 @@ describe('живые — блоками, остальные — одной ст�
     it('все прочитаны или срез не отдают — без звука', () => {
       expect(silent(empty, asleep)).toEqual([true])
       expect(silent(empty, asleep, notGiven)).toEqual([true])
+    })
+
+    it('спят все — слова на экране другие, а бот, как и прежде, без звука (Р-63)', () => {
+      expect(silent(asleep)).toEqual([true])
+      expect(silent(asleep, notGiven)).toEqual([true])
+      expect(silent(asleep, failed)).toEqual([false])
     })
 
     it('хоть одно не прочиталось — со звуком, причина в тексте', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { App } from '../app/model.ts'
 import type { AppState } from '../reading/refresh.ts'
 import { buildSummary, summaryPeriods, type Metric, type Summary, type Value } from '../shared/core/summary.ts'
-import { divide, isNothingLive, NOTHING_LIVE, nothingLiveText, placedBrief, unreadApps, type Division } from './division.ts'
+import { divide, isNothingLive, NO_SLICE_ANYWHERE, NOTHING_LIVE, nothingLiveText, placedBrief, unreadApps, type Division } from './division.ts'
 import { screenPeriod, type Choice } from './periods.ts'
 
 /** Всё выдуманное (Р-01). 23.12.2026 — среда. */
@@ -245,6 +245,20 @@ describe('непрочитанное — не «ничего нет» (Р-48)', 
 
   it('не прочиталось, но прежний срез есть, — не назван', () => {
     expect(phrase({ zeros: 'noAccess' })).toBe(NOTHING_LIVE)
+  })
+
+  it('отрезка нет ни в одном срезе — «не известно», а не «ничего нет» (Р-63)', () => {
+    const asleep = slice('2026-10-20', [n('k', 0)])
+    expect(phrase({}, { seen: asleep })).toBe(NO_SLICE_ANYWHERE)
+    expect(phrase({ pond: 'none' }, { seen: asleep })).toBe(NO_SLICE_ANYWHERE)
+    expect(phrase({ pond: 'noAccess', shelf: 'broken' }, { seen: asleep })).toBe('Не известно: среза нет ни у кого. Не прочитаны: Полка, Пруд.')
+  })
+
+  it('пустой и спящий — «ничего нет»: хоть один срез с отрезком есть (Р-63)', () => {
+    const latest = new Map([['zeros', slice(TODAY, [n('k', 0)])], ['pond', slice('2026-10-20', [n('k', 3)])]])
+    const division = divide([zeros, pond], latest, screenPeriod('thisWeek', TODAY))
+    expect(ids(division)).toMatchObject({ empty: ['zeros'], asleep: ['pond'] })
+    expect(nothingLiveText(division, [])).toBe(NOTHING_LIVE)
   })
 
   it('никого не видели или живое есть — ни слова', () => {

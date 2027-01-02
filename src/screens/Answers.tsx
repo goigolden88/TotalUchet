@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Answer } from '../app/model.ts'
 import {
@@ -6,6 +6,7 @@ import {
   decodeFile,
   dropAnswer,
   fileTooBig,
+  oddYears,
   periodText,
   saveAnswer,
   savedOn,
@@ -14,6 +15,7 @@ import {
   type AnswerProblems,
   type AnswerSaved,
   type AskLast,
+  type OddYear,
 } from '../ask/answers.ts'
 import { ANSWERS_PATH, answerHref } from '../ask/span.ts'
 import { askPeriod } from '../shared/core/ask.ts'
@@ -104,9 +106,13 @@ function AnswerForm({ last }: { last: AskLast | null }) {
   const [isOpen, setIsOpen] = useState(false)
   const [problems, setProblems] = useState<AnswerProblems>({})
   const [error, setError] = useState('')
+  /** Годы, о которых спрашиваем до записи (Р-63); пусто — вопроса нет. */
+  const [odd, setOdd] = useState<readonly OddYear[]>([])
   const [done, setDone] = useState<AnswerSaved | null>(null)
   const { busy, once } = useOnce()
   const file = useRef<HTMLInputElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  const question = useRef<HTMLDivElement>(null)
 
   const source = isOther ? null : last
   const base: AnswerDates = source
@@ -119,16 +125,36 @@ function AnswerForm({ last }: { last: AskLast | null }) {
   function changed() {
     setProblems({})
     setError('')
+    setOdd([])
     setDone(null)
   }
 
-  async function save() {
+  // На узком телефоне вопрос встаёт ниже края экрана: «Сохранить» молчало бы.
+  useEffect(() => {
+    if (odd.length > 0) question.current?.scrollIntoView({ block: 'nearest' })
+  }, [odd])
+
+  /** «Исправить» — к первому странному году; запись ничего не записала. */
+  function fix() {
+    const [first] = odd
+    setOdd([])
+    if (first) form.current?.querySelector<HTMLInputElement>(`[name=answer-${first.field}]`)?.focus()
+  }
+
+  /** `asIs` — человек ответил, что годы верны. */
+  async function save(asIs = false) {
     changed()
     const checked = checkAnswer({ ...fields, text, apps: source?.apps ?? null }, day)
     if (!checked.ok) {
       setProblems(checked.problems)
       // Причина у поля, а поля свёрнуты в одну строку — раскрыть.
       if (checked.problems.day || checked.problems.from || checked.problems.to) setIsOpen(true)
+      return
+    }
+    const strange = asIs ? [] : oddYears(checked.fields, day)
+    if (strange.length > 0) {
+      setOdd(strange)
+      setIsOpen(true)
       return
     }
     try {
@@ -179,6 +205,7 @@ function AnswerForm({ last }: { last: AskLast | null }) {
 
   return (
     <form
+      ref={form}
       className="form"
       // Причину у поля пишем сами: своё окошко браузер показал бы вместо неё.
       noValidate
@@ -267,6 +294,19 @@ function AnswerForm({ last }: { last: AskLast | null }) {
         }}
       />
 
+      {odd.length > 0 && (
+        <div ref={question} role="alert">
+          <p>Проверь год: {odd.map(({ text }) => text).join(', ')}. Сохранённое потом не поправить.</p>
+          <div className="row row--wrap">
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={fix}>
+              Исправить
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void save(true)}>
+              Сохранить как есть
+            </button>
+          </div>
+        </div>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}

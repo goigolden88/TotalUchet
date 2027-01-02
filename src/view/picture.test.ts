@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { seenId, type App, type Seen } from '../app/model.ts'
 import { stateLine, stored, type AppState } from '../reading/refresh.ts'
 import { buildSummary, summaryPeriods, type Metric, type NameList } from '../shared/core/summary.ts'
-import { NOTHING_LIVE } from './division.ts'
+import { NO_SLICE_ANYWHERE, NOTHING_LIVE } from './division.ts'
 import { CHOICES, periodFrom, screenPeriod } from './periods.ts'
-import { pictureNow, pictureOn, type Archive, type Picture } from './picture.ts'
+import { pictureNow, pictureOn, unreadNow, type Archive, type Picture } from './picture.ts'
 
 /** Всё выдуманное (Р-01). 24.12.2026 — четверг, неделя — 21–27 декабря. */
 const TODAY = '2026-12-24'
@@ -72,7 +72,7 @@ describe('«Экран периода» — что показано (Р-54)', ()
     ])
     expect(division.asleep).toEqual([])
     expect(division.unseen).toEqual([])
-    expect([...states.values()].map(stateLine)).toEqual(['', '', ''])
+    expect([...states.values()].map((state) => stateLine(state, TODAY))).toEqual(['', '', ''])
     expect(nothingLive).toBe('')
     // Среза за неделю нет — отдельно: не известно, а не ноль.
     expect(noSlice.map((each) => each.id)).toEqual(['shelf'])
@@ -108,5 +108,53 @@ describe('«Экран периода» — что показано (Р-54)', ()
 
   it('первый срез уже прочитан, а в архив экрана ещё не попал — не «Давно не открывали»', () => {
     expect(on('2026-12-07', { apps: [SHELF], archive: new Map() })).toMatchObject({ kind: 'none', division: { asleep: [] } })
+  })
+})
+
+describe('понедельник: приложения ещё не открывали (Р-63)', () => {
+  const MONDAY = '2026-12-28'
+  const at = (id: 'thisWeek' | 'lastWeek', shown: readonly [App, AppState][], now = NOW) =>
+    pictureNow(shown.map(([each]) => each), new Map(shown.map(([each, state]) => [each.id, state])), screenPeriod(id, MONDAY), now).nothingLive
+  const lastWeek = (each: App, n: number): [App, AppState] => [each, stored(slice(each.id, '2026-12-27', n))]
+  const opened = (each: App, n: number): [App, AppState] => [each, stored(slice(each.id, MONDAY, n))]
+  const failed = (each: App): [App, AppState] => [each, { ...FAILED, seen: undefined }]
+
+  it('эту неделю не застал ни один срез — «не известно», хоть прошлая и была пустой', () => {
+    expect(at('thisWeek', [lastWeek(POND, 3), lastWeek(SHELF, 0)])).toBe(NO_SLICE_ANYWHERE)
+    expect(at('lastWeek', [lastWeek(POND, 0), lastWeek(SHELF, 0)])).toBe(NOTHING_LIVE)
+  })
+
+  it('один открыли, и там пусто, — «ничего нет»', () => {
+    expect(at('thisWeek', [opened(POND, 0), lastWeek(SHELF, 2)])).toBe(NOTHING_LIVE)
+  })
+
+  it('не прочитанный назван; его первый срез ещё читается — ни слова', () => {
+    expect(at('thisWeek', [lastWeek(POND, 3), failed(SHELF)])).toBe(`${NO_SLICE_ANYWHERE} Не прочитаны: shelf.`)
+    expect(at('thisWeek', [lastWeek(POND, 3), failed(SHELF)], { reading: 1, noToken: false })).toBe('')
+  })
+})
+
+describe('кого не прочитали — одно на «ничего нет» и «Зовут» (Р-63)', () => {
+  const NEVER: AppState = { ...FAILED, seen: undefined }
+  const unread = (states: ReadonlyMap<string, AppState>, now = NOW) => unreadNow(APPS, states, now)?.map(({ id }) => id) ?? null
+
+  it('не прочитался сейчас, но прежний срез есть, — не назван', () => {
+    expect(unread(STATES)).toEqual([])
+  })
+
+  it('ни разу не прочитался — назван; срез не отдаёт — нет', () => {
+    expect(unread(new Map([...STATES, ['grove', NEVER]]))).toEqual(['grove'])
+    expect(unread(new Map([...STATES, ['grove', { ...NEVER, status: 'none' as const }]]))).toEqual([])
+  })
+
+  it('чтение идёт, а чей-то срез ещё не видели — рано; увидены все — не ждём', () => {
+    expect(unread(new Map([...STATES, ['grove', NEVER]]), { reading: 1, noToken: false })).toBeNull()
+    expect(unread(STATES, { reading: 3, noToken: false })).toEqual([])
+  })
+
+  it('ещё не читали: с токеном — рано, без токена читать и не будут', () => {
+    const states = new Map([...STATES, ['grove', stored(undefined)]])
+    expect(unread(states)).toBeNull()
+    expect(unread(states, { reading: 0, noToken: true })).toEqual(['grove'])
   })
 })
